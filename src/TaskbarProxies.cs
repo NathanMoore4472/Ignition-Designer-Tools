@@ -59,10 +59,25 @@ namespace DesignerIcons
             hooks.Add(NativeMethods.SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, IntPtr.Zero, onWinEvent, 0, 0, 0));
         }
 
-        /// The taskbar's icon size in pixels (24 at 100% scaling on Windows 11).
+        /// The taskbar's icon size in pixels right now: 24 at 100% scaling on Windows 11, 30 at 125%,
+        /// 36 at 150%, 48 at 200%. Uses the taskbar monitor's current DPI, so it follows scaling changes
+        /// in a per-monitor DPI-aware process (the button processes); elsewhere it may report the DPI
+        /// the process started with.
         public static int TaskbarIconSize
         {
-            get { return (int)Math.Round(24 * NativeMethods.GetDpiForSystem() / 96.0); }
+            get
+            {
+                uint dpi = 0;
+                try
+                {
+                    IntPtr tray = NativeMethods.FindWindow("Shell_TrayWnd", null);
+                    uint x, y;
+                    if (tray != IntPtr.Zero && NativeMethods.GetDpiForMonitor(NativeMethods.MonitorFromWindow(tray, 2 /* NEAREST */), 0, out x, out y) == 0) dpi = x;
+                }
+                catch { }
+                if (dpi == 0) dpi = NativeMethods.GetDpiForSystem();
+                return (int)Math.Round(24 * dpi / 96.0);
+            }
         }
 
         public void Sync(List<DesignerWindow> designers, Func<DesignerWindow, IconStyle> styleFor)
@@ -195,6 +210,7 @@ namespace DesignerIcons
             if (!NativeMethods.IsWindow(mainTarget)) return;
 
             Application.EnableVisualStyles();
+            lastTargets = targets;
             Apply(targets);
 
             onForeground = OnForeground;
@@ -259,6 +275,8 @@ namespace DesignerIcons
             foreach (var h in gone) { forms[h].CloseForGood(); forms.Remove(h); }
         }
 
+        static List<KeyValuePair<IntPtr, string>> lastTargets;
+
         static void Check()
         {
             bool helperAlive;
@@ -267,8 +285,10 @@ namespace DesignerIcons
             if (File.GetLastWriteTimeUtc(statePath) != stateStamp)
             {
                 var targets = ReadState();
-                if (targets != null) Apply(targets);
+                if (targets != null) lastTargets = targets;
             }
+            // Re-applying is cheap when nothing changed, and picks up a new display scaling (icon size).
+            if (lastTargets != null) Apply(lastTargets);
         }
 
         static void OnForeground(IntPtr hook, uint evt, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
@@ -312,6 +332,7 @@ namespace DesignerIcons
     {
         readonly Action onClick, onClose;
         string iconPath;
+        int iconSize;
         IntPtr hicon;
         bool closing;
 
@@ -331,9 +352,10 @@ namespace DesignerIcons
             if (Text != title) Text = title;
             // Shown minimised and without focus; WinForms never "shows" it, so make sure it's visible.
             if (!NativeMethods.IsWindowVisible(Handle)) NativeMethods.ShowWindow(Handle, 7 /* SW_SHOWMINNOACTIVE */);
-            if (icoPath == iconPath) return;
-            iconPath = icoPath;
             int size = TaskbarProxies.TaskbarIconSize;
+            if (icoPath == iconPath && size == iconSize) return;
+            iconPath = icoPath;
+            iconSize = size;
             // The .ico holds an image drawn at exactly this size; use it for both slots so whichever
             // the taskbar asks for needs no scaling.
             IntPtr newIcon = NativeMethods.LoadImage(IntPtr.Zero, icoPath, 1 /* IMAGE_ICON */, size, size, 0x10 /* LR_LOADFROMFILE */);
@@ -403,6 +425,10 @@ namespace DesignerIcons
         [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr h);
         [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
         [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+        [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+        [DllImport("shcore.dll")] public static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint dpiX, out uint dpiY);
+        [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr LoadImage(IntPtr hinst, string name, uint type, int cx, int cy, uint flags);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder sb, int max);
 

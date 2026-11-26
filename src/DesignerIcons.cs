@@ -32,7 +32,9 @@ namespace DesignerIcons
             if (args.Length >= 3 && args[0] == "--button")
             {
                 // One stand-in taskbar button, started by the helper (see TaskbarProxies.cs).
-                try { NativeMethods.SetProcessDPIAware(); } catch { }
+                // Per-monitor aware (v2), so it sees scaling changes live and picks the matching icon size.
+                try { if (!NativeMethods.SetProcessDpiAwarenessContext(new IntPtr(-4))) NativeMethods.SetProcessDPIAware(); }
+                catch { try { NativeMethods.SetProcessDPIAware(); } catch { } }
                 ButtonProcess.Run(args[1], int.Parse(args[2]));
                 return;
             }
