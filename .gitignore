@@ -1,0 +1,8 @@
+# Build output and runtime data (exe, agent jar, rendered icons, settings, log)
+bin/
+
+# Leftover agent jar from early testing (kept open by a running Designer)
+/DesignerIconsAgent.jar
+
+# Resized copies generated from custom images
+custom/*-[0-9]*.png
