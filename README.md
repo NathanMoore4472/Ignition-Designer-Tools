@@ -66,6 +66,30 @@ All data lives next to the exe on purpose. When the helper is started from a pac
 Claude desktop app, Windows redirects its `%LOCALAPPDATA%` and HKCU writes into a private copy that Explorer,
 Notepad and the Designers can't see. Start it from Explorer, or let *Start with Windows* start it.
 
+## Stand-in taskbar buttons (experimental)
+
+Tray menu → **Stand-in taskbar buttons (experimental)**, on by default on this branch.
+
+Java only gives Windows 16px and 32px window icons, and the taskbar shrinks the 32px one to 24px
+(at 100% scaling), which softens it. With this option the helper hides each Designer's own taskbar
+buttons and starts one small "button" process per Designer (`DesignerIcons.exe --button`, run
+from its own copy in `bin\buttons\<gateway/project hash>\`). That process shows a stand-in window,
+which only ever exists minimised, for each Designer window that has a taskbar button (main window,
+Script Console, ...). Each stand-in carries an icon drawn at exactly the taskbar's size.
+
+- **Clicking** a stand-in brings that window forward, or minimises it if it's already in front.
+  "Close window" asks the Designer to close as usual.
+- **Grouping:** windows of one Designer combine under one button. Different Designers stay separate
+  even with *Combine taskbar buttons* set to *Always*, because Windows groups by program path. We
+  can't use per-window app IDs for this: the taskbar would then load a 32px icon and shrink it again.
+- **Exiting:** switching the option off, exiting the helper, or the helper dying gives the Designers
+  their own buttons back.
+- **Known gaps:**
+  - The hover preview shows the empty stand-in.
+  - The button doesn't light up for the active window.
+  - A newly opened window keeps its own button for up to ~2s before it joins the group.
+  - Subtitles aren't drawn at 24px.
+
 ## Taskbar tip
 
 With *Combine taskbar buttons* on, Designers on the same Ignition version share one taskbar button. Set

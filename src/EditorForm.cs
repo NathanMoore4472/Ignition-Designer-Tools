@@ -86,7 +86,7 @@ namespace DesignerIcons
             tbSub.SetBounds(fx, y, 120, 23);
             tbSub.MaxLength = 10;
             tbSub.TextChanged += delegate { Changed(); };
-            var hintSub = new Label { Text = "in the band, e.g. PROD / DEV (32px+)", ForeColor = SystemColors.GrayText, Location = new Point(fx + 128, y + 3), AutoSize = true };
+            var hintSub = new Label { Text = "in the band, e.g. PROD / DEV (24px+)", ForeColor = SystemColors.GrayText, Location = new Point(fx + 128, y + 3), AutoSize = true };
             y += 32;
 
             var lblSym = new Label { Text = "Symbol", Location = new Point(x, y + 3), AutoSize = true };

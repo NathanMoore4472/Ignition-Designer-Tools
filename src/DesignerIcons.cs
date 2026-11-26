@@ -27,12 +27,21 @@ namespace DesignerIcons
     static class Program
     {
         [STAThread]
-        static void Main()
+        static void Main(string[] args)
         {
+            if (args.Length >= 3 && args[0] == "--button")
+            {
+                // One stand-in taskbar button, started by the helper (see TaskbarProxies.cs).
+                try { NativeMethods.SetProcessDPIAware(); } catch { }
+                ButtonProcess.Run(args[1], int.Parse(args[2]));
+                return;
+            }
+
             bool created;
             using (var mutex = new Mutex(true, "Local\\DesignerIcons.SingleInstance", out created))
             {
                 if (!created) return; // already running
+                try { NativeMethods.SetProcessDPIAware(); } catch { } // real pixel sizes for the taskbar icon
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.Run(new TrayContext());
@@ -60,12 +69,16 @@ namespace DesignerIcons
         List<string[]> openDesigners = new List<string[]>();                          // { project, gateway }
         string attachJava;
         bool warnedNoJava;
-        ToolStripMenuItem startupItem;
+        ToolStripMenuItem startupItem, standInItem;
         EditorForm editor;
+        TaskbarProxies standIns;            // null when stand-in taskbar buttons are off
+        bool restoreButtonsOnce;            // put back buttons a crashed run may have left hidden
+        readonly string optionsPath;
 
         public TrayContext()
         {
             logPath = Path.Combine(appDir, "log.txt");
+            optionsPath = Path.Combine(appDir, "options.ini");
             iconDir = Path.Combine(appDir, "icons");
             IconRenderer.ImageDir = Path.Combine(appDir, "images"); // custom images; never cleaned up
             try { if (File.Exists(logPath) && new FileInfo(logPath).Length > 512 * 1024) File.Delete(logPath); } catch { }
@@ -88,6 +101,8 @@ namespace DesignerIcons
             startupItem = new ToolStripMenuItem("Start with Windows", null, delegate { ToggleStartup(); });
             startupItem.Checked = IsStartupEnabled();
             menu.Items.Add(startupItem);
+            standInItem = new ToolStripMenuItem("Stand-in taskbar buttons (experimental)", null, delegate { SetStandIns(!standInItem.Checked); });
+            menu.Items.Add(standInItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Exit (restore original icons)", null, delegate { ExitThread(); });
 
@@ -113,7 +128,63 @@ namespace DesignerIcons
             timer.Interval = 2000;
             timer.Tick += delegate { Scan(); };
             timer.Start();
+            SetStandIns(ReadOption("standInButtons", "1") == "1");
+            restoreButtonsOnce = standIns == null;
             Scan();
+        }
+
+        // ---- stand-in taskbar buttons (experimental) ------------------------
+
+        void SetStandIns(bool on)
+        {
+            if (on && standIns == null)
+            {
+                try { standIns = new TaskbarProxies(Log, iconDir, Path.Combine(appDir, "buttons")); }
+                catch (Exception ex) { Log("stand-ins: " + ex.Message); standIns = null; }
+            }
+            else if (!on && standIns != null)
+            {
+                standIns.Dispose(); // puts the Designers' own buttons back
+                standIns = null;
+            }
+            standInItem.Checked = standIns != null;
+            WriteOption("standInButtons", standIns != null ? "1" : "0");
+            Log("stand-in taskbar buttons " + (standIns != null ? "on (icon " + TaskbarProxies.TaskbarIconSize + "px)" : "off"));
+            Scan();
+        }
+
+        string ReadOption(string key, string fallback)
+        {
+            try
+            {
+                if (File.Exists(optionsPath))
+                    foreach (var line in File.ReadAllLines(optionsPath))
+                    {
+                        int eq = line.IndexOf('=');
+                        if (eq > 0 && line.Substring(0, eq).Trim() == key) return line.Substring(eq + 1).Trim();
+                    }
+            }
+            catch { }
+            return fallback;
+        }
+
+        void WriteOption(string key, string value)
+        {
+            try
+            {
+                var lines = new List<string>();
+                bool found = false;
+                if (File.Exists(optionsPath))
+                    foreach (var line in File.ReadAllLines(optionsPath))
+                    {
+                        int eq = line.IndexOf('=');
+                        if (eq > 0 && line.Substring(0, eq).Trim() == key) { lines.Add(key + "=" + value); found = true; }
+                        else lines.Add(line);
+                    }
+                if (!found) lines.Add(key + "=" + value);
+                File.WriteAllLines(optionsPath, lines.ToArray());
+            }
+            catch (Exception ex) { Log("options.ini: " + ex.Message); }
         }
 
         void OpenEditor()
@@ -131,17 +202,30 @@ namespace DesignerIcons
             try { settings.ReloadIfChanged(); } catch (Exception ex) { Log("icons.ini: " + ex.Message); }
 
             var found = new Dictionary<uint, string[]>();
+            var windows = new List<DesignerWindow>();
             Native.EnumWindows(delegate (IntPtr h, IntPtr l)
             {
                 if (!Native.IsWindowVisible(h) || Native.GetClass(h) != "SunAwtFrame") return true;
-                string project, gateway;
-                if (!ParseTitle(Native.GetTitle(h), out project, out gateway)) return true;
+                string title = Native.GetTitle(h), project, gateway;
+                if (!ParseTitle(title, out project, out gateway)) return true;
                 uint pid;
                 Native.GetWindowThreadProcessId(h, out pid);
                 found[pid] = new[] { project, gateway };
+                windows.Add(new DesignerWindow { Hwnd = h, Pid = pid, Title = title, Project = project, Gateway = gateway });
                 return true;
             }, IntPtr.Zero);
             openDesigners = new List<string[]>(found.Values);
+
+            if (standIns != null)
+            {
+                try { standIns.Sync(windows, delegate (DesignerWindow d) { return settings.Resolve(d.Project, d.Gateway); }); }
+                catch (Exception ex) { Log("stand-ins: " + ex.Message); }
+            }
+            else if (restoreButtonsOnce && windows.Count > 0)
+            {
+                restoreButtonsOnce = false;
+                TaskbarProxies.RestoreButtons(windows);
+            }
 
             foreach (var kv in found)
             {
@@ -327,6 +411,7 @@ namespace DesignerIcons
         {
             if (editor != null && !editor.IsDisposed) editor.Close();
             timer.Stop();
+            if (standIns != null) { standIns.Dispose(); standIns = null; } // Designers get their own buttons back
             tray.Visible = false;
             if (attachJava != null)
             {

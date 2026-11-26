@@ -245,6 +245,62 @@ namespace DesignerIcons
             return bmp;
         }
 
+        /// Multi-size .ico (classic 32-bit DIB entries, PNG for 256px) with the taskbar's sizes at
+        /// 100/125/150/200% scaling (24/30/36/48), so Windows can pick an exact match.
+        public static string EnsureIco(string dir, IconStyle s)
+        {
+            Directory.CreateDirectory(dir);
+            string path = Path.Combine(dir, Util.Md5(s.Signature()).Substring(0, 12) + ".ico");
+            if (File.Exists(path)) return path;
+            int[] sizes = { 16, 20, 24, 30, 32, 36, 40, 48, 64, 256 };
+            var data = new List<byte[]>();
+            foreach (var size in sizes)
+                using (var bmp = Draw(size, s))
+                {
+                    if (size >= 256)
+                        using (var ms = new MemoryStream()) { bmp.Save(ms, ImageFormat.Png); data.Add(ms.ToArray()); }
+                    else data.Add(ToDib(bmp));
+                }
+            using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write))
+            using (var w = new BinaryWriter(fs))
+            {
+                w.Write((ushort)0); w.Write((ushort)1); w.Write((ushort)sizes.Length);
+                int offset = 6 + 16 * sizes.Length;
+                for (int i = 0; i < sizes.Length; i++)
+                {
+                    byte dim = (byte)(sizes[i] >= 256 ? 0 : sizes[i]);
+                    w.Write(dim); w.Write(dim); w.Write((byte)0); w.Write((byte)0);
+                    w.Write((ushort)1); w.Write((ushort)32);
+                    w.Write(data[i].Length); w.Write(offset);
+                    offset += data[i].Length;
+                }
+                foreach (var d in data) w.Write(d);
+            }
+            return path;
+        }
+
+        // BITMAPINFOHEADER + bottom-up BGRA pixels + empty AND mask.
+        static byte[] ToDib(Bitmap bmp)
+        {
+            int n = bmp.Width, maskStride = ((n + 31) / 32) * 4;
+            using (var ms = new MemoryStream())
+            using (var w = new BinaryWriter(ms))
+            {
+                w.Write(40); w.Write(n); w.Write(n * 2);
+                w.Write((ushort)1); w.Write((ushort)32);
+                w.Write(0); w.Write(n * n * 4 + maskStride * n);
+                w.Write(0); w.Write(0); w.Write(0); w.Write(0);
+                for (int y = n - 1; y >= 0; y--)
+                    for (int x = 0; x < n; x++)
+                    {
+                        var c = bmp.GetPixel(x, y);
+                        w.Write(c.B); w.Write(c.G); w.Write(c.R); w.Write(c.A);
+                    }
+                w.Write(new byte[maskStride * n]);
+                return ms.ToArray();
+            }
+        }
+
         public static Bitmap Draw(int size, IconStyle s)
         {
             var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
@@ -276,12 +332,14 @@ namespace DesignerIcons
                 g.Clear(Color.Transparent);
 
                 bool big = size >= 32;
-                bool hasSub = big && !string.IsNullOrEmpty(s.Subtitle);
+                // Subtitles from 24px up: the stand-in taskbar buttons use an exact 24px icon.
+                bool hasSub = size >= 24 && !string.IsNullOrEmpty(s.Subtitle);
                 bool hasTitle = !string.IsNullOrEmpty(s.Title);
                 bool hasSymbol = !string.IsNullOrEmpty(s.Symbol);
 
                 float d = Math.Max(4, size / 4f);
-                int bandH = hasSub ? (int)Math.Round(size * 0.30) : Math.Max(3, size / 5);
+                // Below 32px the band gets a bigger share so the subtitle stays legible.
+                int bandH = hasSub ? (int)Math.Round(size * (big ? 0.30 : 0.38)) : Math.Max(3, size / 5);
                 float mainH = size - bandH;
 
                 using (var shape = RoundRect(0, 0, size, size, d))
@@ -293,8 +351,11 @@ namespace DesignerIcons
                 }
 
                 if (hasSub)
+                {
+                    float pad = big ? 0.2f : 0.16f; // tighter at small sizes so the text gets more pixels
                     Fit(g, s.Subtitle, TitleFont, FontStyle.Bold,
-                        new RectangleF(size * 0.08f, mainH + bandH * 0.2f, size * 0.84f, bandH * 0.6f), s.Text);
+                        new RectangleF(size * 0.06f, mainH + bandH * pad, size * 0.88f, bandH * (1f - 2 * pad)), s.Text);
+                }
 
                 if (hasTitle)
                 {
