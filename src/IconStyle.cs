@@ -20,7 +20,16 @@ namespace DesignerIcons
         public string Symbol = "";
         public Color Main = Color.SlateBlue;
         public Color Band = Color.Orange;
-        public Color Text = Color.White;
+        /// Title text (and symbol) colour, font, style and size (percent of the space available).
+        public Color TitleColor = Color.White;
+        public string TitleFont = "Segoe UI";
+        public FontStyle TitleStyle = FontStyle.Bold;
+        public int TitleSize = 100;
+        /// Subtitle text colour, font, style and size (percent of the band's space).
+        public Color SubColor = Color.White;
+        public string SubFont = "Segoe UI";
+        public FontStyle SubStyle = FontStyle.Bold;
+        public int SubSize = 100;
         /// File name in the images folder. When set (and present) the image replaces the drawn icon.
         public string Image = "";
 
@@ -28,7 +37,24 @@ namespace DesignerIcons
 
         public string Signature()
         {
-            return "r2|" + Title + "|" + Subtitle + "|" + Symbol + "|" + Util.Rgb(Main) + Util.Rgb(Band) + Util.Rgb(Text) + "|" + Image;
+            return "r3|" + Title + "|" + Subtitle + "|" + Symbol + "|" + Util.Rgb(Main) + Util.Rgb(Band) + "|" +
+                Util.Rgb(TitleColor) + TitleFont + (int)TitleStyle + "/" + TitleSize + "|" +
+                Util.Rgb(SubColor) + SubFont + (int)SubStyle + "/" + SubSize + "|" + Image;
+        }
+
+        public static string StyleName(FontStyle s)
+        {
+            bool b = (s & FontStyle.Bold) != 0, i = (s & FontStyle.Italic) != 0;
+            return b && i ? "bold italic" : b ? "bold" : i ? "italic" : "regular";
+        }
+
+        public static FontStyle ParseStyle(string v)
+        {
+            v = (v ?? "").ToLowerInvariant();
+            var s = FontStyle.Regular;
+            if (v.Contains("bold")) s |= FontStyle.Bold;
+            if (v.Contains("italic")) s |= FontStyle.Italic;
+            return s;
         }
 
         /// Automatic style: colours from the gateway/project hash, title from the project name.
@@ -38,7 +64,6 @@ namespace DesignerIcons
             s.Title = DefaultTitle(project);
             s.Main = Util.Hsb(Util.Hue(gateway + "/" + project), 0.70f, 0.65f);
             s.Band = Util.Hsb(Util.Hue(gateway), 0.85f, 0.95f);
-            s.Text = Color.White;
             return s;
         }
 
@@ -121,7 +146,9 @@ namespace DesignerIcons
             var sb = new StringBuilder();
             sb.AppendLine("# Designer Icons settings. Edit with the tray menu > Edit icons..., or by hand.");
             sb.AppendLine("# [Gateway/Project] applies to one project on one gateway; [Project] to that project on any gateway.");
-            sb.AppendLine("# Keys: title, subtitle, symbol, background, band, text (colours as RRGGBB),");
+            sb.AppendLine("# Keys: title, subtitle, symbol, background, band (colours as RRGGBB),");
+            sb.AppendLine("#       titlecolor/font/style/size and subtitlecolor/font/style/size");
+            sb.AppendLine("#       (style: regular, bold, italic, bold italic; size: percent of the space, 20-150),");
             sb.AppendLine("#       image (a PNG in bin\\images that replaces the drawn icon).");
             foreach (var kv in sections)
             {
@@ -142,7 +169,14 @@ namespace DesignerIcons
             d["symbol"] = s.Symbol;
             d["background"] = Util.Rgb(s.Main);
             d["band"] = Util.Rgb(s.Band);
-            d["text"] = Util.Rgb(s.Text);
+            d["titlecolor"] = Util.Rgb(s.TitleColor);
+            d["titlefont"] = s.TitleFont;
+            d["titlestyle"] = IconStyle.StyleName(s.TitleStyle);
+            d["titlesize"] = s.TitleSize.ToString();
+            d["subtitlecolor"] = Util.Rgb(s.SubColor);
+            d["subtitlefont"] = s.SubFont;
+            d["subtitlestyle"] = IconStyle.StyleName(s.SubStyle);
+            d["subtitlesize"] = s.SubSize.ToString();
             if (!string.IsNullOrEmpty(s.Image)) d["image"] = s.Image;
         }
 
@@ -170,7 +204,17 @@ namespace DesignerIcons
             Color c;
             if (d.TryGetValue("background", out v) && Util.TryColor(v, out c)) s.Main = c;
             if (d.TryGetValue("band", out v) && Util.TryColor(v, out c)) s.Band = c;
-            if (d.TryGetValue("text", out v) && Util.TryColor(v, out c)) s.Text = c;
+            // "text" (older files) sets both colours; the specific keys win.
+            if (d.TryGetValue("text", out v) && Util.TryColor(v, out c)) { s.TitleColor = c; s.SubColor = c; }
+            if (d.TryGetValue("titlecolor", out v) && Util.TryColor(v, out c)) s.TitleColor = c;
+            if (d.TryGetValue("subtitlecolor", out v) && Util.TryColor(v, out c)) s.SubColor = c;
+            if (d.TryGetValue("titlefont", out v) && v.Length > 0) s.TitleFont = v;
+            if (d.TryGetValue("subtitlefont", out v) && v.Length > 0) s.SubFont = v;
+            if (d.TryGetValue("titlestyle", out v)) s.TitleStyle = IconStyle.ParseStyle(v);
+            if (d.TryGetValue("subtitlestyle", out v)) s.SubStyle = IconStyle.ParseStyle(v);
+            int n;
+            if (d.TryGetValue("titlesize", out v) && int.TryParse(v, out n)) s.TitleSize = Math.Max(20, Math.Min(150, n));
+            if (d.TryGetValue("subtitlesize", out v) && int.TryParse(v, out n)) s.SubSize = Math.Max(20, Math.Min(150, n));
             return s;
         }
 
@@ -189,12 +233,30 @@ namespace DesignerIcons
     static class IconRenderer
     {
         public static readonly int[] Sizes = { 16, 20, 24, 32, 40, 48, 64, 128, 256 };
-        static readonly FontFamily TitleFont = Pick("Segoe UI", FontFamily.GenericSansSerif);
+        static readonly FontFamily DefaultFont = Pick("Segoe UI", FontFamily.GenericSansSerif);
         static readonly FontFamily SymbolFont = Pick("Segoe UI Symbol", FontFamily.GenericSansSerif);
+        static readonly Dictionary<string, FontFamily> fonts = new Dictionary<string, FontFamily>(StringComparer.OrdinalIgnoreCase);
 
         static FontFamily Pick(string name, FontFamily fallback)
         {
             try { return new FontFamily(name); } catch { return fallback; }
+        }
+
+        /// The named font if it's installed, otherwise Segoe UI.
+        static FontFamily Family(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return DefaultFont;
+            FontFamily f;
+            if (!fonts.TryGetValue(name, out f)) { f = Pick(name, DefaultFont); fonts[name] = f; }
+            return f;
+        }
+
+        /// The requested style if the font has it, otherwise the closest one it does have.
+        static FontStyle Supported(FontFamily f, FontStyle want)
+        {
+            foreach (var s in new[] { want, want & ~FontStyle.Italic, want & ~FontStyle.Bold, FontStyle.Regular, FontStyle.Bold, FontStyle.Italic })
+                if (f.IsStyleAvailable(s)) return s;
+            return want;
         }
 
         /// Writes <dir>\<hash>-<size>.png for every size (if not there yet); returns the prefix.
@@ -350,11 +412,14 @@ namespace DesignerIcons
                     g.ResetClip();
                 }
 
+                var titleFam = Family(s.TitleFont);
+                var subFam = Family(s.SubFont);
+
                 if (hasSub)
                 {
                     float pad = big ? 0.2f : 0.16f; // tighter at small sizes so the text gets more pixels
-                    Fit(g, s.Subtitle, TitleFont, FontStyle.Bold,
-                        new RectangleF(size * 0.06f, mainH + bandH * pad, size * 0.88f, bandH * (1f - 2 * pad)), s.Text);
+                    Fit(g, s.Subtitle, subFam, Supported(subFam, s.SubStyle),
+                        new RectangleF(size * 0.06f, mainH + bandH * pad, size * 0.88f, bandH * (1f - 2 * pad)), s.SubColor, s.SubSize);
                 }
 
                 if (hasTitle)
@@ -372,98 +437,37 @@ namespace DesignerIcons
                         float h = mainH * 0.58f;
                         tb = new RectangleF(size * 0.09f, (mainH - h) / 2f, size * 0.82f, h);
                     }
-                    Fit(g, s.Title, TitleFont, FontStyle.Bold, tb, s.Text);
+                    Fit(g, s.Title, titleFam, Supported(titleFam, s.TitleStyle), tb, s.TitleColor, s.TitleSize);
                     if (badge)
                     {
                         float r = size * 0.19f, cx = size - r - size * 0.04f, cy = r + size * 0.04f;
                         using (var br = new SolidBrush(s.Band)) g.FillEllipse(br, cx - r, cy - r, 2 * r, 2 * r);
                         Fit(g, s.Symbol, SymbolFont, FontStyle.Regular,
-                            new RectangleF(cx - r * 0.62f, cy - r * 0.62f, r * 1.24f, r * 1.24f), s.Text);
+                            new RectangleF(cx - r * 0.62f, cy - r * 0.62f, r * 1.24f, r * 1.24f), s.TitleColor, 100);
                     }
                 }
                 else if (hasSymbol)
                 {
                     float h = mainH * 0.62f;
                     Fit(g, s.Symbol, SymbolFont, FontStyle.Regular,
-                        new RectangleF((size - h) / 2f, (mainH - h) / 2f, h, h), s.Text);
+                        new RectangleF((size - h) / 2f, (mainH - h) / 2f, h, h), s.TitleColor, s.TitleSize);
                 }
             }
             return bmp;
         }
 
-        /// 32px icon designed for the Windows 11 taskbar at 100% scaling. The taskbar shows icons at
-        /// 24px and takes Java's 32px icon and shrinks it, so this lays everything out on a 24px grid
-        /// (drawn scaled by 4/3) so edges land on whole pixels after the shrink, with heavier text
-        /// and a taller subtitle band.
-        public static Bitmap DrawTaskbar32(IconStyle s)
+        /// Draws text as an outline scaled to fill the box (times sizePercent / 100), centred on its
+        /// visible bounds. Above 100% the text may run past the box.
+        static void Fit(Graphics g, string text, FontFamily fam, FontStyle style, RectangleF box, Color color, int sizePercent)
         {
-            const float S = 24f;
-            var bmp = new Bitmap(32, 32, PixelFormat.Format32bppArgb);
-            using (var g = Graphics.FromImage(bmp))
-            {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                g.Clear(Color.Transparent);
-                g.ScaleTransform(32f / S, 32f / S);
-
-                bool hasSub = !string.IsNullOrEmpty(s.Subtitle);
-                bool hasTitle = !string.IsNullOrEmpty(s.Title);
-                bool hasSymbol = !string.IsNullOrEmpty(s.Symbol);
-                float bandH = hasSub ? 8f : 4f;
-                float mainH = S - bandH;
-                const float stroke = 0.45f; // thickens glyphs so they survive the shrink
-
-                using (var shape = RoundRect(0, 0, S, S, 8f))
-                {
-                    using (var br = new SolidBrush(s.Main)) g.FillPath(br, shape);
-                    g.SetClip(new RectangleF(0, mainH, S, bandH));
-                    using (var br = new SolidBrush(s.Band)) g.FillPath(br, shape);
-                    g.ResetClip();
-                }
-
-                if (hasSub)
-                    Fit(g, s.Subtitle, TitleFont, FontStyle.Bold, new RectangleF(2f, mainH + 1.5f, S - 4f, bandH - 3f), s.Text, 0f);
-
-                if (hasTitle && hasSymbol && !hasSub)
-                {
-                    // Symbol badge top-right, title underneath. With a subtitle as well there is
-                    // no room at 24px, so the badge is dropped and the title wins.
-                    float r = 4.5f, cx = S - 5.5f, cy = 5.5f;
-                    using (var br = new SolidBrush(s.Band)) g.FillEllipse(br, cx - r, cy - r, 2 * r, 2 * r);
-                    Fit(g, s.Symbol, SymbolFont, FontStyle.Regular, new RectangleF(cx - 3f, cy - 3f, 6f, 6f), s.Text, 0f);
-                    Fit(g, s.Title, TitleFont, FontStyle.Bold, new RectangleF(2f, 10f, S - 4f, mainH - 12f), s.Text, stroke);
-                }
-                else if (hasTitle)
-                {
-                    float h = (float)Math.Round(mainH * 0.6f);
-                    Fit(g, s.Title, TitleFont, FontStyle.Bold, new RectangleF(2f, (float)Math.Round((mainH - h) / 2f), S - 4f, h), s.Text, stroke);
-                }
-                else if (hasSymbol)
-                {
-                    float h = (float)Math.Round(mainH * 0.72f);
-                    Fit(g, s.Symbol, SymbolFont, FontStyle.Regular, new RectangleF((S - h) / 2f, (float)Math.Round((mainH - h) / 2f), h, h), s.Text, 0f);
-                }
-            }
-            return bmp;
-        }
-
-        static void Fit(Graphics g, string text, FontFamily fam, FontStyle style, RectangleF box, Color color)
-        {
-            Fit(g, text, fam, style, box, color, 0f);
-        }
-
-        /// Draws text as an outline scaled to fill the box, centred on its visible bounds.
-        /// stroke > 0 also outlines the glyphs in the same colour to make them heavier.
-        static void Fit(Graphics g, string text, FontFamily fam, FontStyle style, RectangleF box, Color color, float stroke)
-        {
-            if (stroke > 0) box.Inflate(-stroke / 2f, -stroke / 2f); // keep the outline inside the box
             if (box.Width <= 0 || box.Height <= 0) return;
             using (var path = new GraphicsPath())
             {
-                path.AddString(text, fam, (int)style, 100f, PointF.Empty, StringFormat.GenericTypographic);
+                try { path.AddString(text, fam, (int)style, 100f, PointF.Empty, StringFormat.GenericTypographic); }
+                catch (ArgumentException) { path.AddString(text, DefaultFont, (int)FontStyle.Bold, 100f, PointF.Empty, StringFormat.GenericTypographic); }
                 var b = path.GetBounds();
                 if (b.Width <= 0 || b.Height <= 0) return;
-                float scale = Math.Min(box.Width / b.Width, box.Height / b.Height);
+                float scale = Math.Min(box.Width / b.Width, box.Height / b.Height) * sizePercent / 100f;
                 using (var m = new Matrix())
                 {
                     m.Translate(box.X + (box.Width - b.Width * scale) / 2f, box.Y + (box.Height - b.Height * scale) / 2f);
@@ -471,16 +475,7 @@ namespace DesignerIcons
                     m.Translate(-b.X, -b.Y);
                     path.Transform(m);
                 }
-                if (stroke > 0)
-                {
-                    using (var pen = new Pen(color, stroke) { LineJoin = LineJoin.Round })
-                    {
-                        using (var br = new SolidBrush(color)) g.FillPath(br, path);
-                        g.DrawPath(pen, path);
-                    }
-                }
-                else
-                    using (var br = new SolidBrush(color)) g.FillPath(br, path);
+                using (var br = new SolidBrush(color)) g.FillPath(br, path);
             }
         }
 

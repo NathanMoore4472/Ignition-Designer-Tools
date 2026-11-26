@@ -36,7 +36,14 @@ namespace DesignerIcons
         readonly RadioButton rbThis = new RadioButton(), rbAny = new RadioButton();
         readonly TextBox tbTitle = new TextBox(), tbSub = new TextBox();
         readonly ComboBox cbSymbol = new ComboBox();
-        readonly Button btnMain = new Button(), btnBand = new Button(), btnText = new Button();
+        readonly Button btnMain = new Button(), btnBand = new Button();
+        // Per-text font, bold/italic, size (% of the space) and colour, for the title and the subtitle.
+        readonly ComboBox cbTitleFont = new ComboBox(), cbSubFont = new ComboBox();
+        readonly CheckBox chkTitleBold = new CheckBox(), chkTitleItalic = new CheckBox(), chkSubBold = new CheckBox(), chkSubItalic = new CheckBox();
+        readonly NumericUpDown nudTitleSize = new NumericUpDown(), nudSubSize = new NumericUpDown();
+        readonly Button btnTitleColor = new Button(), btnSubColor = new Button();
+        readonly ToolTip tips = new ToolTip();
+        static string[] fontNames;
         readonly PictureBox preview = new PictureBox();
         readonly Button btnSave = new Button(), btnReset = new Button(), btnClose = new Button();
         readonly Label status = new Label();
@@ -61,48 +68,55 @@ namespace DesignerIcons
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             AutoScaleMode = AutoScaleMode.Font;
-            ClientSize = new Size(820, 470);
+            ClientSize = new Size(900, 524);
 
             var lblList = new Label { Text = "Designers  (● = open now)", Location = new Point(12, 12), AutoSize = true };
-            list.SetBounds(12, 32, 300, 390);
+            list.SetBounds(12, 32, 300, 440);
             list.IntegralHeight = false;
             list.SelectedIndexChanged += delegate { OnSelect(); };
 
-            int x = 330, fx = 430, y = 32;
+            int x = 330, fx = 410, y = 32;
             var lblApplies = new Label { Text = "Applies to", Location = new Point(x, y + 3), AutoSize = true };
             rbThis.Text = "this project on this gateway"; rbThis.SetBounds(fx, y, 220, 22);
             rbAny.Text = "this project on any gateway"; rbAny.SetBounds(fx, y + 22, 220, 22);
             rbThis.CheckedChanged += delegate { Changed(); };
-            y += 56;
+            y += 50;
+
+            // Column headings for the title / subtitle rows.
+            var hdrText = new Label { Text = "Text", ForeColor = SystemColors.GrayText, Location = new Point(fx, y), AutoSize = true };
+            var hdrFont = new Label { Text = "Font", ForeColor = SystemColors.GrayText, Location = new Point(fx + 76, y), AutoSize = true };
+            var hdrStyle = new Label { Text = "Style", ForeColor = SystemColors.GrayText, Location = new Point(fx + 232, y), AutoSize = true };
+            var hdrSize = new Label { Text = "Size %", ForeColor = SystemColors.GrayText, Location = new Point(fx + 300, y), AutoSize = true };
+            var hdrColor = new Label { Text = "Colour", ForeColor = SystemColors.GrayText, Location = new Point(fx + 366, y), AutoSize = true };
+            y += 18;
 
             var lblTitle = new Label { Text = "Title", Location = new Point(x, y + 3), AutoSize = true };
-            tbTitle.SetBounds(fx, y, 120, 23);
             tbTitle.MaxLength = 6;
-            tbTitle.TextChanged += delegate { Changed(); };
-            var hintTitle = new Label { Text = "1-3 characters read best", ForeColor = SystemColors.GrayText, Location = new Point(fx + 128, y + 3), AutoSize = true };
+            SetupTextRow(y, tbTitle, cbTitleFont, chkTitleBold, chkTitleItalic, nudTitleSize, btnTitleColor,
+                delegate (Color c) { style.TitleColor = c; }, delegate { return style.TitleColor; });
+            tips.SetToolTip(tbTitle, "1-3 characters read best");
             y += 32;
 
             var lblSub = new Label { Text = "Subtitle", Location = new Point(x, y + 3), AutoSize = true };
-            tbSub.SetBounds(fx, y, 120, 23);
             tbSub.MaxLength = 10;
-            tbSub.TextChanged += delegate { Changed(); };
-            var hintSub = new Label { Text = "in the band, e.g. PROD / DEV (24px+)", ForeColor = SystemColors.GrayText, Location = new Point(fx + 128, y + 3), AutoSize = true };
-            y += 32;
+            SetupTextRow(y, tbSub, cbSubFont, chkSubBold, chkSubItalic, nudSubSize, btnSubColor,
+                delegate (Color c) { style.SubColor = c; }, delegate { return style.SubColor; });
+            tips.SetToolTip(tbSub, "Shown in the band from 24px up, e.g. PROD / DEV");
+            y += 34;
 
             var lblSym = new Label { Text = "Symbol", Location = new Point(x, y + 3), AutoSize = true };
-            cbSymbol.SetBounds(fx, y, 120, 26);
+            cbSymbol.SetBounds(fx, y, 70, 26);
             cbSymbol.Font = new Font("Segoe UI Symbol", 11f);
             cbSymbol.DropDownStyle = ComboBoxStyle.DropDown;
             cbSymbol.MaxLength = 2;
             foreach (var s in Symbols) cbSymbol.Items.Add(s.Length == 0 ? "(none)" : s);
             cbSymbol.TextChanged += delegate { Changed(); };
-            var hintSym = new Label { Text = "corner badge, or the main glyph if Title is empty", ForeColor = SystemColors.GrayText, Location = new Point(fx + 128, y + 5), AutoSize = true };
+            var hintSym = new Label { Text = "corner badge, or the main glyph if Title is empty (uses the title colour)", ForeColor = SystemColors.GrayText, Location = new Point(fx + 78, y + 5), AutoSize = true };
             y += 36;
 
             var lblColors = new Label { Text = "Colours", Location = new Point(x, y + 6), AutoSize = true };
-            SetupColorButton(btnMain, "Background", fx, y, delegate (Color c) { style.Main = c; }, delegate { return style.Main; });
-            SetupColorButton(btnBand, "Band", fx + 125, y, delegate (Color c) { style.Band = c; }, delegate { return style.Band; });
-            SetupColorButton(btnText, "Text", fx + 250, y, delegate (Color c) { style.Text = c; }, delegate { return style.Text; });
+            SetupColorButton(btnMain, "Background", fx, y, 118, delegate (Color c) { style.Main = c; }, delegate { return style.Main; });
+            SetupColorButton(btnBand, "Band", fx + 125, y, 118, delegate (Color c) { style.Band = c; }, delegate { return style.Band; });
             y += 42;
 
             var lblImage = new Label { Text = "Image", Location = new Point(x, y + 3), AutoSize = true };
@@ -116,24 +130,26 @@ namespace DesignerIcons
             btnClearImage.Click += delegate { SetImage(""); };
             y += 32;
 
-            preview.SetBounds(x, y, 478, 164);
+            preview.SetBounds(x, y, 558, 472 - y);
             preview.BorderStyle = BorderStyle.FixedSingle;
 
             btnReset.Text = "Reset to automatic";
-            btnReset.SetBounds(x, 432, 140, 28);
+            btnReset.SetBounds(x, 484, 140, 28);
             btnReset.Click += delegate { ResetSelected(); };
             btnSave.Text = "Save && apply";
-            btnSave.SetBounds(608, 432, 100, 28);
+            btnSave.SetBounds(688, 484, 100, 28);
             btnSave.Click += delegate { SaveSelected(); };
             btnClose.Text = "Close";
-            btnClose.SetBounds(716, 432, 92, 28);
+            btnClose.SetBounds(796, 484, 92, 28);
             btnClose.Click += delegate { Close(); };
-            status.SetBounds(12, 438, 300, 20);
+            status.SetBounds(12, 490, 300, 20);
             status.ForeColor = SystemColors.GrayText;
 
             Controls.AddRange(new Control[] {
-                lblList, list, lblApplies, rbThis, rbAny, lblTitle, tbTitle, hintTitle, lblSub, tbSub, hintSub,
-                lblSym, cbSymbol, hintSym, lblColors, btnMain, btnBand, btnText,
+                lblList, list, lblApplies, rbThis, rbAny, hdrText, hdrFont, hdrStyle, hdrSize, hdrColor,
+                lblTitle, tbTitle, cbTitleFont, chkTitleBold, chkTitleItalic, nudTitleSize, btnTitleColor,
+                lblSub, tbSub, cbSubFont, chkSubBold, chkSubItalic, nudSubSize, btnSubColor,
+                lblSym, cbSymbol, hintSym, lblColors, btnMain, btnBand,
                 lblImage, lblImageName, btnImage, btnClearImage, preview, btnReset, btnSave, btnClose, status });
             AcceptButton = btnSave;
             CancelButton = btnClose;
@@ -208,6 +224,14 @@ namespace DesignerIcons
             tbTitle.Text = style.Title;
             tbSub.Text = style.Subtitle;
             cbSymbol.Text = style.Symbol.Length == 0 ? "(none)" : style.Symbol;
+            cbTitleFont.Text = style.TitleFont;
+            chkTitleBold.Checked = (style.TitleStyle & FontStyle.Bold) != 0;
+            chkTitleItalic.Checked = (style.TitleStyle & FontStyle.Italic) != 0;
+            nudTitleSize.Value = Math.Max(nudTitleSize.Minimum, Math.Min(nudTitleSize.Maximum, style.TitleSize));
+            cbSubFont.Text = style.SubFont;
+            chkSubBold.Checked = (style.SubStyle & FontStyle.Bold) != 0;
+            chkSubItalic.Checked = (style.SubStyle & FontStyle.Italic) != 0;
+            nudSubSize.Value = Math.Max(nudSubSize.Minimum, Math.Min(nudSubSize.Maximum, style.SubSize));
             UpdateColorButtons();
             imageSourceName = "";
             UpdateImageControls();
@@ -221,8 +245,75 @@ namespace DesignerIcons
 
         void SetEditorEnabled(bool on)
         {
-            foreach (Control c in new Control[] { rbThis, rbAny, tbTitle, tbSub, cbSymbol, btnMain, btnBand, btnText, btnSave, btnReset, btnImage, btnClearImage })
+            foreach (Control c in new Control[] { rbThis, rbAny, btnSave, btnReset, btnImage, btnClearImage })
                 c.Enabled = on;
+            foreach (Control c in DrawingControls) c.Enabled = on;
+        }
+
+        /// Controls that only matter for a drawn icon (disabled while a custom image is set).
+        Control[] DrawingControls
+        {
+            get
+            {
+                return new Control[] {
+                    tbTitle, cbTitleFont, chkTitleBold, chkTitleItalic, nudTitleSize, btnTitleColor,
+                    tbSub, cbSubFont, chkSubBold, chkSubItalic, nudSubSize, btnSubColor,
+                    cbSymbol, btnMain, btnBand };
+            }
+        }
+
+        /// One row of text settings: text, font, bold, italic, size %, colour.
+        void SetupTextRow(int y, TextBox tb, ComboBox font, CheckBox bold, CheckBox italic, NumericUpDown size, Button color,
+            Action<Color> setColor, Func<Color> getColor)
+        {
+            const int fx = 410;
+            tb.SetBounds(fx, y, 70, 23);
+            tb.TextChanged += delegate { Changed(); };
+
+            font.SetBounds(fx + 76, y, 150, 23);
+            font.DropDownStyle = ComboBoxStyle.DropDown;
+            font.AutoCompleteMode = AutoCompleteMode.SuggestAppend;
+            font.AutoCompleteSource = AutoCompleteSource.ListItems;
+            font.Items.AddRange(FontNames());
+            font.TextChanged += delegate { Changed(); };
+
+            bold.Text = "B";
+            bold.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
+            italic.Text = "I";
+            italic.Font = new Font("Segoe UI", 9f, FontStyle.Italic);
+            foreach (var c in new[] { bold, italic })
+            {
+                c.Appearance = Appearance.Button;
+                c.TextAlign = ContentAlignment.MiddleCenter;
+                c.CheckedChanged += delegate { Changed(); };
+            }
+            bold.SetBounds(fx + 232, y - 1, 30, 25);
+            italic.SetBounds(fx + 264, y - 1, 30, 25);
+            tips.SetToolTip(bold, "Bold");
+            tips.SetToolTip(italic, "Italic");
+
+            size.SetBounds(fx + 300, y, 58, 23);
+            size.Minimum = 20;
+            size.Maximum = 150;
+            size.Increment = 5;
+            size.Value = 100;
+            size.ValueChanged += delegate { Changed(); };
+            tips.SetToolTip(size, "Percent of the space available: 100 fills it, more may overflow");
+
+            SetupColorButton(color, "", fx + 366, y - 1, 70, setColor, getColor);
+            color.Height = 25;
+        }
+
+        static string[] FontNames()
+        {
+            if (fontNames == null)
+            {
+                var names = new List<string>();
+                using (var fonts = new System.Drawing.Text.InstalledFontCollection())
+                    foreach (var f in fonts.Families) names.Add(f.Name);
+                fontNames = names.ToArray();
+            }
+            return fontNames;
         }
 
         // ---- custom image ----------------------------------------------------
@@ -265,8 +356,7 @@ namespace DesignerIcons
             lblImageName.Text = has ? (imageSourceName.Length > 0 ? imageSourceName : style.Image) : "(none - icon is drawn)";
             lblImageName.ForeColor = has ? SystemColors.ControlText : SystemColors.GrayText;
             btnClearImage.Enabled = has;
-            foreach (Control c in new Control[] { tbTitle, tbSub, cbSymbol, btnMain, btnBand, btnText })
-                c.Enabled = !has;
+            foreach (Control c in DrawingControls) c.Enabled = !has;
         }
 
         // ---- editing ---------------------------------------------------------
@@ -278,15 +368,21 @@ namespace DesignerIcons
             style.Subtitle = tbSub.Text.Trim();
             var sym = cbSymbol.Text.Trim();
             style.Symbol = sym == "(none)" ? "" : sym;
+            style.TitleFont = cbTitleFont.Text.Trim().Length > 0 ? cbTitleFont.Text.Trim() : "Segoe UI";
+            style.TitleStyle = (chkTitleBold.Checked ? FontStyle.Bold : 0) | (chkTitleItalic.Checked ? FontStyle.Italic : 0);
+            style.TitleSize = (int)nudTitleSize.Value;
+            style.SubFont = cbSubFont.Text.Trim().Length > 0 ? cbSubFont.Text.Trim() : "Segoe UI";
+            style.SubStyle = (chkSubBold.Checked ? FontStyle.Bold : 0) | (chkSubItalic.Checked ? FontStyle.Italic : 0);
+            style.SubSize = (int)nudSubSize.Value;
             dirty = true;
             btnSave.Enabled = true;
             DrawPreview();
         }
 
-        void SetupColorButton(Button b, string label, int x, int y, Action<Color> set, Func<Color> get)
+        void SetupColorButton(Button b, string label, int x, int y, int width, Action<Color> set, Func<Color> get)
         {
             b.Text = label;
-            b.SetBounds(x, y, 118, 32);
+            b.SetBounds(x, y, width, 32);
             b.FlatStyle = FlatStyle.Flat;
             b.Click += delegate
             {
@@ -306,7 +402,8 @@ namespace DesignerIcons
         {
             PaintSwatch(btnMain, style.Main);
             PaintSwatch(btnBand, style.Band);
-            PaintSwatch(btnText, style.Text);
+            PaintSwatch(btnTitleColor, style.TitleColor);
+            PaintSwatch(btnSubColor, style.SubColor);
         }
 
         static void PaintSwatch(Button b, Color c)

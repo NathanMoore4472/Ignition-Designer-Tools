@@ -108,7 +108,7 @@ namespace DesignerIcons
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Exit (restore original icons)", null, delegate { ExitThread(); });
 
-            var trayStyle = new IconStyle { Title = "DI", Main = Color.FromArgb(0x4A, 0x3C, 0x9E), Band = Color.FromArgb(0xF0, 0x30, 0x8A), Text = Color.White };
+            var trayStyle = new IconStyle { Title = "DI", Main = Color.FromArgb(0x4A, 0x3C, 0x9E), Band = Color.FromArgb(0xF0, 0x30, 0x8A) };
             using (var bmp = IconRenderer.Draw(SystemInformation.SmallIconSize.Width, trayStyle))
                 trayIcon = Icon.FromHandle(bmp.GetHicon());
 
