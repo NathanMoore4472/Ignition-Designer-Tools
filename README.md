@@ -115,7 +115,7 @@ Double-click `designer-tools.vbs`. An icon appears in your task tray; right-clic
 | Menu item | Action |
 |---|---|
 | Show Terminal | Opens a live view of the log (also the default on double-click) |
-| Reload Scripts | Cleans up all open Designer sessions, then re-injects the `scripts/` folder (picks up edits, new or deleted scripts without restarting the Designer) |
+| Reload Scripts | Cleans up all open Designer sessions, then re-injects the `scripts/` folder (picks up edits, new or deleted scripts without restarting the Designer), and restarts the services in `services/` |
 | *Service items* | Added by services, e.g. **Reset Trial Now** (see Services below) |
 | Quit | Cleans up all Designer sessions and exits |
 
@@ -141,7 +141,7 @@ MENU = {                       # optional: extra tray menu items
 
 `log` writes a line to the tray log. A service that crashes is logged and doesn't affect the others or the injector.
 Files starting with `_`, and files with neither `run` nor `MENU`, are not run; services can import them as shared helpers.
-Services are loaded once at start-up: after adding or editing one, Quit and restart the tray runner (**Reload Scripts** only reloads `scripts/`).
+**Reload Scripts** stops every service (it sets the `stop` event and waits up to 30 s), re-imports `services/`, and starts them again, so added, edited or deleted services and their menu items take effect without restarting the tray runner.
 
 ## Trial auto-reset (service)
 

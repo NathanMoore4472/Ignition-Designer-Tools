@@ -18,6 +18,9 @@ reload_lock = threading.Lock()
 proc_lock = threading.Lock()
 log_lock = threading.Lock()
 current_proc = None
+tray_icon = None
+services_stop = threading.Event()  # replaced on each reload; set to stop the running services
+service_threads = []
 
 
 def create_icon_image():
@@ -155,14 +158,19 @@ def _reload_worker():
     if not reload_lock.acquire(blocking=False):
         return
     try:
-        with open(LOG_FILE, "a", encoding="utf-8") as log_f:
-            log_f.write(f"\n[{time.strftime('%H:%M:%S')}] Reload requested: cleaning sessions and reloading scripts...\n")
+        log_line(f"\n[{time.strftime('%H:%M:%S')}] Reload requested: cleaning sessions and reloading scripts and services...")
         restart_event.set()
+        # Services stop alongside the injector's cleanup, then reload once both are done
+        services_done = threading.Thread(target=stop_services, daemon=True)
+        services_done.start()
         # Graceful stop runs CLEANUP_JS in every tab and detaches (which also drops
         # the on-new-document scripts); the runner loop then relaunches the injector,
         # which re-reads the scripts folder.
         with proc_lock:
             stop_child_process(current_proc, timeout=10.0)
+        services_done.join()
+        if not stop_event.is_set():
+            start_services()
     finally:
         reload_lock.release()
 
@@ -214,11 +222,50 @@ def service_name(module):
     return getattr(module, "NAME", module.__name__)
 
 
-def run_service(module):
+def run_service(module, stop):
     try:
-        module.run(stop_event, log_line)
+        module.run(stop, log_line)
     except Exception as e:
         log_line(f"[{time.strftime('%H:%M:%S')}] Service {service_name(module)} stopped: {e!r}")
+
+
+def start_services():
+    """(Re)load services/*.py, start their run() threads and put their MENU items in the tray menu."""
+    global services_stop
+    services_stop = threading.Event()
+    service_threads.clear()
+    service_items = []
+    for module in load_services():
+        if callable(getattr(module, "run", None)):
+            t = threading.Thread(target=run_service, args=(module, services_stop), daemon=True,
+                                 name=f"service-{module.__name__}")
+            t.start()
+            service_threads.append(t)
+        for label, action in (getattr(module, "MENU", None) or {}).items():
+            service_items.append(pystray.MenuItem(label, service_menu_action(module, label, action)))
+    if tray_icon is not None:
+        tray_icon.menu = build_menu(service_items)
+        tray_icon.update_menu()
+    return service_items
+
+
+def stop_services(timeout=30.0):
+    services_stop.set()
+    deadline = time.time() + timeout
+    for t in service_threads:
+        t.join(max(0.0, deadline - time.time()))
+        if t.is_alive():
+            log_line(f"[{time.strftime('%H:%M:%S')}] {t.name} didn't stop within {timeout:.0f}s; starting the new one anyway.")
+
+
+def build_menu(service_items):
+    return pystray.Menu(
+        pystray.MenuItem("Show Terminal", open_terminal, default=True),
+        pystray.MenuItem("Reload Scripts", reload_scripts),
+        *([pystray.Menu.SEPARATOR] + service_items if service_items else []),
+        pystray.Menu.SEPARATOR,
+        pystray.MenuItem("Quit", quit_app),
+    )
 
 
 def service_menu_action(module, label, action):
@@ -234,6 +281,7 @@ def service_menu_action(module, label, action):
 
 def quit_app(icon, item):
     stop_event.set()
+    services_stop.set()
     with proc_lock:
         stop_child_process(current_proc, timeout=10.0)
     icon.stop()
@@ -246,24 +294,10 @@ def main():
     t = threading.Thread(target=run_existing_script, daemon=True)
     t.start()
 
-    services = load_services()
-    service_items = []
-    for module in services:
-        if callable(getattr(module, "run", None)):
-            threading.Thread(target=run_service, args=(module,), daemon=True).start()
-        for label, action in (getattr(module, "MENU", None) or {}).items():
-            service_items.append(pystray.MenuItem(label, service_menu_action(module, label, action)))
-
-    menu = pystray.Menu(
-        pystray.MenuItem("Show Terminal", open_terminal, default=True),
-        pystray.MenuItem("Reload Scripts", reload_scripts),
-        *([pystray.Menu.SEPARATOR] + service_items if service_items else []),
-        pystray.Menu.SEPARATOR,
-        pystray.MenuItem("Quit", quit_app),
-    )
-
-    icon = pystray.Icon("designer-tools", create_icon_image(), "Designer Tools", menu)
-    icon.run()
+    global tray_icon
+    menu = build_menu(start_services())
+    tray_icon = pystray.Icon("designer-tools", create_icon_image(), "Designer Tools", menu)
+    tray_icon.run()
 
 
 if __name__ == "__main__":
