@@ -12,3 +12,6 @@ Overrides/
 
 # Runtime log, rewritten on every tray-runner start
 background_script.log
+
+# Per-gateway trial auto-reset settings (no secrets, but kept local)
+trial-reset.json

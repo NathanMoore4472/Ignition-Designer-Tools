@@ -1,0 +1,14 @@
+{
+  "watch_designer_gateways": true,
+  "browser": "",
+  "gateways": {
+    "http://localhost:8088": {
+      "always_watch": false,
+      "username_env": "IGNITION_USERNAME",
+      "password_env": "IGNITION_PASSWORD"
+    },
+    "http://some-shared-gateway:8088": {
+      "ignore": true
+    }
+  }
+}

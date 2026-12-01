@@ -1,3 +1,4 @@
+import importlib.util
 import os
 import signal
 import subprocess
@@ -10,10 +11,12 @@ import pystray
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TARGET_SCRIPT = os.path.join(BASE_DIR, "auto-injector.py")
 LOG_FILE = os.path.join(BASE_DIR, "background_script.log")
+SERVICES_DIR = os.path.join(BASE_DIR, "services")
 stop_event = threading.Event()
 restart_event = threading.Event()
 reload_lock = threading.Lock()
 proc_lock = threading.Lock()
+log_lock = threading.Lock()
 current_proc = None
 
 
@@ -45,33 +48,37 @@ def run_existing_script():
         creationflags = 0
 
     while not stop_event.is_set():
-        with open(LOG_FILE, "a", encoding="utf-8") as log_f:
-            log_f.write(f"\n[{time.strftime('%H:%M:%S')}] Launching {TARGET_SCRIPT}\n")
-            log_f.flush()
+        log_line(f"\n[{time.strftime('%H:%M:%S')}] Launching {TARGET_SCRIPT}")
 
-            with proc_lock:
-                current_proc = subprocess.Popen(
-                    [sys.executable, TARGET_SCRIPT],
-                    stdin=subprocess.PIPE,
-                    stdout=log_f,
-                    stderr=subprocess.STDOUT,
-                    env=env,
-                    creationflags=creationflags,
-                )
+        # The child's output goes through a pipe and is written by log_line, the one writer
+        # for the log. Handing the child the log file directly let it overwrite lines written
+        # by the tray and services: an inherited Windows handle writes at its own offset
+        # instead of appending.
+        with proc_lock:
+            current_proc = subprocess.Popen(
+                [sys.executable, TARGET_SCRIPT],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                env=env,
+                creationflags=creationflags,
+            )
+        reader = threading.Thread(target=pipe_to_log, args=(current_proc.stdout,), daemon=True)
+        reader.start()
 
-            while current_proc.poll() is None:
-                if stop_event.wait(0.5):
-                    break
+        while current_proc.poll() is None:
+            if stop_event.wait(0.5):
+                break
 
-            if stop_event.is_set():
-                try:
-                    current_proc.wait(timeout=11.0)
-                except Exception:
-                    pass
+        if stop_event.is_set():
+            try:
+                current_proc.wait(timeout=11.0)
+            except Exception:
+                pass
 
-            exit_code = current_proc.poll()
-            log_f.write(f"[{time.strftime('%H:%M:%S')}] Script exited (code {exit_code}).\n")
-            log_f.flush()
+        reader.join(timeout=2.0)  # write the child's last lines (cleanup messages) first
+        exit_code = current_proc.poll()
+        log_line(f"[{time.strftime('%H:%M:%S')}] Script exited (code {exit_code}).")
 
         # Reload requested: relaunch immediately instead of waiting
         if restart_event.is_set():
@@ -80,6 +87,14 @@ def run_existing_script():
 
         if stop_event.wait(5):
             break
+
+
+def pipe_to_log(stream):
+    try:
+        for raw in iter(stream.readline, b""):
+            log_line(raw.decode("utf-8", errors="replace").rstrip("\r\n"))
+    except Exception:
+        pass
 
 
 def stop_child_process(proc, timeout=10.0):
@@ -159,6 +174,64 @@ def reload_scripts(icon, item):
     threading.Thread(target=_reload_worker, daemon=True).start()
 
 
+def log_line(msg):
+    # The one writer for the log; called from several threads (injector output, services, menu)
+    with log_lock:
+        with open(LOG_FILE, "a", encoding="utf-8") as log_f:
+            log_f.write(msg + "\n")
+
+
+def load_services():
+    """Import every services/*.py that defines run(stop_event, log) and/or a MENU dict.
+
+    Files starting with "_" are skipped, and files without run/MENU are treated as helpers
+    (services can import them, since services/ is on sys.path).
+    """
+    services = []
+    if not os.path.isdir(SERVICES_DIR):
+        return services
+    if SERVICES_DIR not in sys.path:
+        sys.path.insert(0, SERVICES_DIR)
+    for filename in sorted(os.listdir(SERVICES_DIR)):
+        if not filename.endswith(".py") or filename.startswith("_"):
+            continue
+        name = filename[:-3]
+        try:
+            spec = importlib.util.spec_from_file_location(name, os.path.join(SERVICES_DIR, filename))
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[name] = module
+            spec.loader.exec_module(module)
+        except Exception as e:
+            log_line(f"[{time.strftime('%H:%M:%S')}] Service {filename} failed to load: {e!r}")
+            continue
+        if callable(getattr(module, "run", None)) or getattr(module, "MENU", None):
+            services.append(module)
+            log_line(f"[{time.strftime('%H:%M:%S')}] Loaded service: {service_name(module)}")
+    return services
+
+
+def service_name(module):
+    return getattr(module, "NAME", module.__name__)
+
+
+def run_service(module):
+    try:
+        module.run(stop_event, log_line)
+    except Exception as e:
+        log_line(f"[{time.strftime('%H:%M:%S')}] Service {service_name(module)} stopped: {e!r}")
+
+
+def service_menu_action(module, label, action):
+    def worker():
+        try:
+            action(log_line)
+        except Exception as e:
+            log_line(f"[{time.strftime('%H:%M:%S')}] {service_name(module)} > {label} failed: {e!r}")
+
+    # Run off the tray thread so the menu stays responsive
+    return lambda icon, item: threading.Thread(target=worker, daemon=True).start()
+
+
 def quit_app(icon, item):
     stop_event.set()
     with proc_lock:
@@ -173,9 +246,18 @@ def main():
     t = threading.Thread(target=run_existing_script, daemon=True)
     t.start()
 
+    services = load_services()
+    service_items = []
+    for module in services:
+        if callable(getattr(module, "run", None)):
+            threading.Thread(target=run_service, args=(module,), daemon=True).start()
+        for label, action in (getattr(module, "MENU", None) or {}).items():
+            service_items.append(pystray.MenuItem(label, service_menu_action(module, label, action)))
+
     menu = pystray.Menu(
         pystray.MenuItem("Show Terminal", open_terminal, default=True),
         pystray.MenuItem("Reload Scripts", reload_scripts),
+        *([pystray.Menu.SEPARATOR] + service_items if service_items else []),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("Quit", quit_app),
     )

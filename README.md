@@ -12,10 +12,13 @@ designer-tools/
 ├── designer-tools.vbs    # Starts backgroundScript.py with no console window
 ├── designer-tools.lnk    # Shortcut to the .vbs (adjust its target path, see below)
 ├── icon.ico              # Tray icon
-└── scripts/
-    ├── 00_toolbar.js         # Floating Shadow DOM toolbar (Ctrl + \), draggable & resizable
-    ├── 01_zoom-controls.js   # Zoom in / out / reset (Alt+= / Alt+- / Alt+0)
-    └── 02_designer-find.js   # Auto-follow & Center (F / Shift+F)
+├── scripts/                  # JS injected into every Designer session (toolbar buttons etc.)
+│   ├── 00_toolbar.js         # Floating Shadow DOM toolbar (Ctrl + \), draggable & resizable
+│   ├── 01_zoom-controls.js   # Zoom in / out / reset (Alt+= / Alt+- / Alt+0)
+│   └── 02_designer-find.js   # Auto-follow & Center (F / Shift+F)
+└── services/                 # Python background services run by the tray runner
+    ├── trial_reset.py        # Resets the gateway's 2-hour trial when it expires
+    └── trial-reset.example.json  # Optional per-gateway settings (copy to trial-reset.json)
 ```
 
 Every `.js` file in `scripts/` is injected automatically into each Designer session, in alphabetical order.
@@ -98,9 +101,68 @@ Double-click `designer-tools.vbs`. An icon appears in your task tray; right-clic
 |---|---|
 | Show Terminal | Opens a live view of the log (also the default on double-click) |
 | Reload Scripts | Cleans up all open Designer sessions, then re-injects the `scripts/` folder (picks up edits, new or deleted scripts without restarting the Designer) |
+| *Service items* | Added by services, e.g. **Reset Trial Now** (see Services below) |
 | Quit | Cleans up all Designer sessions and exits |
 
 There is also a `designer-tools` shortcut that you can move wherever you like. Right-click it > **Properties** and change the target path to your install location.
+
+## Services
+
+`scripts/` holds JavaScript that runs *inside* the Designer. `services/` holds Python that runs *alongside* it, in the tray runner: background jobs that don't belong to a Designer tab.
+
+When the tray runner starts, it loads every `services/*.py` (alphabetically) that defines either of these:
+
+```python
+NAME = "My Service"            # optional, used in log messages
+
+def run(stop_event, log):      # optional: started on its own thread
+    while not stop_event.wait(60):   # return promptly once stop_event is set (Quit)
+        log("[My Service] still here")
+
+MENU = {                       # optional: extra tray menu items
+    "Do The Thing": lambda log: log("[My Service] did the thing"),
+}
+```
+
+`log` writes a line to the tray log. A service that crashes is logged and doesn't affect the others or the injector.
+Files starting with `_`, and files with neither `run` nor `MENU`, are not run; services can import them as shared helpers.
+Services are loaded once at start-up: after adding or editing one, Quit and restart the tray runner (**Reload Scripts** only reloads `scripts/`).
+
+## Trial auto-reset (service)
+
+`services/trial_reset.py` presses the gateway's "Reset Trial" button for you, on Ignition 8.1, 8.3 and later. It runs as a service in the tray runner (with a **Reset Trial Now** menu item) and logs to the same log, or on its own from the command line.
+
+How it works:
+
+1. **Which gateways:** every gateway that has a Designer open, any version, Perspective or Vision (read from the gateway address the Designer was launched with; an 8.1 Designer that has switched project relaunches without that address, so its gateway is found from the connections it has open), plus any gateway in `trial-reset.json` with `"always_watch": true`. Add `"ignore": true` to a gateway in `trial-reset.json` to never touch it (e.g. a shared or licensed gateway).
+2. **Time left:** read from the gateway without logging in (`/data/api/v1/overview/banners` on 8.3+, `/data/status/trial` on 8.1). If neither exists it falls back to reading the trial timer from the gateway home page in a headless browser.
+3. **Reset:** the gateway only allows a reset once the 2-hour trial has fully expired, so 5 seconds after expiry it opens the gateway in a hidden (headless) Edge or Chrome, logs in ("Log In to Reset" on 8.3+, "Sign in to Reset" on 8.1) and clicks **Reset Trial**. The browser uses a throw-away profile that is deleted afterwards.
+
+### Credentials
+
+The username and password are read from environment variables, never from a file. A gateway is only watched if its variables are set; without them it is skipped (logged once), since the reset needs a login. By default every gateway uses:
+
+```
+setx IGNITION_USERNAME "your-gateway-user"
+setx IGNITION_PASSWORD "your-gateway-password"
+```
+
+`setx` only affects programs started afterwards, so restart the tray runner (or open a new terminal) after setting them. The user needs gateway write permission (the same as for the Reset Trial button).
+For different logins per gateway, copy `services/trial-reset.example.json` to `services/trial-reset.json` and name other variables in `username_env` / `password_env` for that gateway. `trial-reset.json` holds no secrets, only variable names; it is gitignored anyway.
+
+Other `trial-reset.json` settings: `"watch_designer_gateways": false` to only watch `always_watch` gateways, and `"browser"` to point at a specific `msedge.exe` / `chrome.exe`.
+
+### Running on its own
+
+```
+python services/trial_reset.py                         # watch and reset forever
+python services/trial_reset.py --status                # time left on each watched gateway
+python services/trial_reset.py --once                  # reset any watched gateway that has expired
+python services/trial_reset.py --gateway http://host:8088 --status   # one gateway, with or without a Designer
+```
+
+A rejected login backs off for 15 minutes so a wrong password can't lock the account.
+The trial is meant for development and evaluation; don't use this to run a production gateway unlicensed.
 
 ## Download
 
