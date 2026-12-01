@@ -17,6 +17,7 @@ designer-tools/
 │   ├── 01_zoom-controls.js   # Zoom in / out / reset (Alt+= / Alt+- / Alt+0)
 │   └── 02_designer-find.js   # Auto-follow & Center (F / Shift+F)
 └── services/                 # Python background services run by the tray runner
+    ├── debug_ports.py        # Gives each Designer its own debug port, so several can be open at once
     ├── trial_reset.py        # Resets the gateway's 2-hour trial when it expires
     └── trial-reset.example.json  # Optional per-gateway settings (copy to trial-reset.json)
 ```
@@ -116,7 +117,7 @@ Double-click `designer-tools.vbs`. An icon appears in your task tray; right-clic
 |---|---|
 | Show Terminal | Opens a live view of the log (also the default on double-click) |
 | Reload Scripts | Cleans up all open Designer sessions, then re-injects the `scripts/` folder (picks up edits, new or deleted scripts without restarting the Designer), and restarts the services in `services/` |
-| *Service items* | Added by services, e.g. **Reset Trial Now** (see Services below) |
+| *Service items* | Added by services, e.g. **Designer Debug Ports...** and **Reset Trial Now** (see Services below) |
 | Quit | Cleans up all Designer sessions and exits |
 
 There is also a `designer-tools` shortcut that you can move wherever you like. Right-click it > **Properties** and change the target path to your install location.
@@ -142,6 +143,23 @@ MENU = {                       # optional: extra tray menu items
 `log` writes a line to the tray log. A service that crashes is logged and doesn't affect the others or the injector.
 Files starting with `_`, and files with neither `run` nor `MENU`, are not run; services can import them as shared helpers.
 **Reload Scripts** stops every service (it sets the `stop` event and waits up to 30 s), re-imports `services/`, and starts them again, so added, edited or deleted services and their menu items take effect without restarting the tray runner.
+
+## Several Designers at once: debug ports (service)
+
+The injector reaches a Designer through its embedded browser's debug port. Every Designer uses port 9222 unless told otherwise, and only one can have it, so with several Designers open only the first one launched gets the toolbar.
+
+The fix is a JVM argument per gateway in the Designer Launcher, e.g. `-Dignition.jxBrowser.debugPort=9223`. Tray menu **Designer Debug Ports...** sets these for you: it lists every gateway in the Designer Launcher with its port and whether that port is free, in use by that gateway's Designer, or taken by something else. Edit a port by hand, or click **Auto-assign** to give every gateway a free port of its own (ports that already work are kept), then **Save**.
+
+- The injector and the trial-reset service look on ports **9222-9241**, so keep ports in that range.
+- A new port takes effect the next time that Designer is launched.
+- The Designer Launcher keeps its settings in memory and writes them back when it closes, which would undo a change saved while it is open. If any Designer Launcher is open (every installed version shares the same config), **Save** offers to close it, save, and reopen it. The previous config is kept in `designer-launcher.json.debugports.bak` next to it.
+
+```
+python services/debug_ports.py                     # open the editor
+python services/debug_ports.py --status            # each gateway's port and whether it is free
+python services/debug_ports.py --auto [--dry-run]  # pick free ports for every gateway and save them
+python services/debug_ports.py --auto --close-launcher  # ...closing and reopening an open Designer Launcher
+```
 
 ## Trial auto-reset (service)
 

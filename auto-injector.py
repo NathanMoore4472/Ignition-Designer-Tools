@@ -18,12 +18,16 @@ for _stream in (sys.stdout, sys.stderr):
     except Exception:
         pass
 
-DEBUG_PORT = 9222
-# The Designer can start more than one embedded Chromium engine, each asking for the same
-# debug port. The first to bind gets 127.0.0.1, the next falls back to [::1], and which
-# engine holds the Perspective pages varies per launch. "localhost" resolves to ::1 first
-# on Windows, so watch both addresses explicitly instead.
-DEBUG_HOSTS = ("127.0.0.1", "[::1]")
+# Each Designer starts its embedded Chromium engines on one debug port: 9222, or the one set with
+# -Dignition.jxBrowser.debugPort (services/debug_ports.py sets a different one per gateway, so
+# several Designers can be open at once). A Designer has more than one engine on that port: the
+# first to bind gets 127.0.0.1, the next falls back to [::1], and which engine holds the
+# Perspective pages varies per launch. So every (address, port) found listening in
+# debug_ports.DEBUG_PORTS gets its own watcher.
+sys.path.insert(0, str(Path(__file__).parent / "services"))
+import debug_ports  # noqa: E402
+
+SCAN_S = 2  # look for newly started / stopped Designer engines this often
 
 # Never route local debug traffic through a system proxy
 _http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -342,23 +346,55 @@ async def watch_designer(clean_only: bool = False):
     if sys.stdin and not sys.stdin.closed:
         threading.Thread(target=stdin_listener, daemon=True).start()
 
-    # One independent watcher per debug address (see DEBUG_HOSTS)
-    await asyncio.gather(*(watch_engine(host, stop_event, clean_only) for host in DEBUG_HOSTS))
+    if clean_only:
+        endpoints = await asyncio.to_thread(debug_ports.debug_endpoints)
+        await asyncio.gather(*(watch_engine(host, port, stop_event, True) for host, port in endpoints))
+        return
+
+    # One watcher per listening debug endpoint (see debug_ports); a watcher returns when its
+    # engine goes away and is started again if the endpoint is listening again
+    print(f"[Watching] Designer debug ports {debug_ports.PORT_FIRST}-{debug_ports.PORT_LAST}")
+    watchers: dict[tuple[str, int], asyncio.Task] = {}
+    scan_error = None
+    while not stop_event.is_set():
+        try:
+            endpoints = await asyncio.to_thread(debug_ports.debug_endpoints)
+            scan_error = None
+        except Exception as exc:
+            if str(exc) != scan_error:
+                print(f"[Error] Couldn't list debug ports: {exc}")
+                scan_error = str(exc)
+            endpoints = []
+        for endpoint in endpoints:
+            task = watchers.get(endpoint)
+            if task is None or task.done():
+                watchers[endpoint] = asyncio.create_task(watch_engine(*endpoint, stop_event, False))
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=SCAN_S)
+        except asyncio.TimeoutError:
+            pass
+    # Let every watcher clean its tabs before exiting
+    await asyncio.gather(*watchers.values(), return_exceptions=True)
 
 
-async def watch_engine(host: str, stop_event: asyncio.Event, clean_only: bool):
+# Last connection error per endpoint, so a listener that isn't a Designer engine is logged once
+_endpoint_errors: dict[tuple[str, int], str] = {}
+
+
+async def watch_engine(host: str, port: int, stop_event: asyncio.Event, clean_only: bool):
+    """Inject into every page of the engine at host:port until it goes away or we are stopped."""
     msg_id = 1
     sessions: dict[str, str] = {}
     target_to_sid: dict[str, str] = {}
     injected_sessions: set[str] = set()
-    last_error: str | None = None
+    where = f"{host}:{port}"
 
-    while not stop_event.is_set():
+    if not stop_event.is_set():
         try:
-            ws_url = await asyncio.to_thread(get_browser_ws_url, host, DEBUG_PORT)
+            ws_url = await asyncio.to_thread(get_browser_ws_url, host, port)
             async with websockets.connect(ws_url, max_size=None, proxy=None) as ws:
-                last_error = None
-                print(f"[Connected] Ignition Designer engine at {host}:{DEBUG_PORT}...")
+                _endpoint_errors.pop((host, port), None)
+                print(f"[Connected] Ignition Designer engine at {where}...")
                 msg_id = await send_cdp(
                     ws,
                     "Target.setAutoAttach",
@@ -385,7 +421,7 @@ async def watch_engine(host: str, stop_event: asyncio.Event, clean_only: bool):
                         except asyncio.TimeoutError:
                             break
                     msg_id = await cleanup_all_sessions(ws, sessions, injected_sessions, msg_id)
-                    print(f"[Fresh State] {host}: all sessions cleaned and detached.")
+                    print(f"[Fresh State] {where}: all sessions cleaned and detached.")
                     return
 
                 while not stop_event.is_set():
@@ -469,31 +505,12 @@ async def watch_engine(host: str, stop_event: asyncio.Event, clean_only: bool):
 
         except Exception as exc:
             err = f"{type(exc).__name__}: {exc}"
-            # Usually only one engine is running, so the other address just refuses
-            # connections; log each distinct error once instead of every 2 seconds
-            if err != last_error:
-                print(f"[Disconnected / Error] {host}: {err}")
-                last_error = err
-            sessions.clear()
-            target_to_sid.clear()
-            injected_sessions.clear()
-            if clean_only:
-                return  # nothing to clean on an address with no engine
-            if not stop_event.is_set():
-                try:
-                    await asyncio.sleep(2)
-                except asyncio.CancelledError:
-                    break
-
-        # except (Exception, KeyboardInterrupt):
-        #     sessions.clear()
-        #     target_to_sid.clear()
-        #     injected_sessions.clear()
-        #     if not stop_event.is_set():
-        #         try:
-        #             await asyncio.sleep(2)
-        #         except (asyncio.CancelledError, KeyboardInterrupt):
-        #             break
+            # The scan retries every SCAN_S; log each distinct error once per endpoint
+            if _endpoint_errors.get((host, port)) != err:
+                print(f"[Disconnected / Error] {where}: {err}")
+                _endpoint_errors[(host, port)] = err
+            for sid in sessions:
+                attach_times.pop(sid, None)
 
 
 if __name__ == "__main__":

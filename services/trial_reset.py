@@ -2,7 +2,7 @@
 
 Works on Ignition 8.1, 8.3 and later:
   1. Finds gateways from the open Designers (the gateway address on each Designer's Java command
-     line, plus Perspective pages on the CDP debug port 9222), plus any gateways listed in
+     line, plus Perspective pages on the CDP debug ports, see debug_ports.py), plus any gateways listed in
      trial-reset.json with "always_watch": true. Gateways with "ignore": true are skipped.
   2. Reads how long the trial has left (no login needed):
        8.3+: GET /data/api/v1/overview/banners
@@ -41,9 +41,9 @@ from urllib.parse import urlsplit
 
 import websockets
 
+import debug_ports  # services/ is on sys.path (tray runner, or running this file directly)
+
 CONFIG_FILE = Path(__file__).parent / "trial-reset.json"
-DEBUG_PORT = 9222
-DEBUG_HOSTS = ("127.0.0.1", "[::1]")  # Designers bind either one (see auto-injector.py)
 BANNERS_PATH = "/data/api/v1/overview/banners"   # 8.3+
 TRIAL_STATUS_PATH = "/data/status/trial"          # 8.1
 DEFAULT_USER_ENV = "IGNITION_USERNAME"
@@ -232,10 +232,14 @@ def designer_gateways() -> set[str]:
             gw = gateway_at(endpoint)
             if gw:
                 found.add(normalize(gw))
-    # Also the Perspective pages on the CDP port, in case the process list couldn't be read
-    for host in DEBUG_HOSTS:
+    # Also the Perspective pages on the CDP ports, in case the process list couldn't be read
+    try:
+        endpoints = debug_ports.debug_endpoints()
+    except Exception:
+        endpoints = []
+    for host, port in endpoints:
         try:
-            with _http.open(f"http://{host}:{DEBUG_PORT}/json/list", timeout=2) as r:
+            with _http.open(f"http://{host}:{port}/json/list", timeout=2) as r:
                 targets = json.load(r)
         except Exception:
             continue
