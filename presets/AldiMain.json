@@ -1,0 +1,47 @@
+{
+  "v": 2,
+  "items": [
+    {
+      "folder": "fmx68swf4bk0v",
+      "name": "View Controls",
+      "open": true,
+      "items": [
+        "showHiddenStuff",
+        "forceShowEstop"
+      ]
+    },
+    {
+      "folder": "fmx68ki58gu36",
+      "name": "Level Controls",
+      "open": true,
+      "items": [
+        "showLevelControls.showAll",
+        "showLevelControls.hideAll",
+        {
+          "folder": "fmx6ayw7zjjr4",
+          "name": "Levels",
+          "open": true,
+          "items": [
+            "showLevel0",
+            "showLevel1",
+            "showLevel2",
+            "showLevel3",
+            "showLevel4"
+          ]
+        }
+      ]
+    },
+    "showLevelControls"
+  ],
+  "order": {
+    "showLevelControls": [
+      "showAll",
+      "hideAll"
+    ]
+  },
+  "hidden": [
+    "showLevelControls",
+    "showLevel2",
+    "showLevel3"
+  ]
+}

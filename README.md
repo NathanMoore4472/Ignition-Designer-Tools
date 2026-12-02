@@ -12,6 +12,7 @@ designer-tools/
 ├── designer-tools.vbs    # Starts backgroundScript.py with no console window
 ├── designer-tools.lnk    # Shortcut to the .vbs (adjust its target path, see below)
 ├── icon.ico              # Tray icon
+├── presets/                  # Custom props panel layout presets (<name>.json), see Custom props
 ├── scripts/                  # JS injected into every Designer session (toolbar buttons etc.)
 │   ├── 00_toolbar.js         # Toolbar docked in the ruler bar or floating (Ctrl + \, right-click for options)
 │   ├── 01_zoom-controls.js   # Zoom in / out / reset (Alt+= / Alt+- / Alt+0)
@@ -86,6 +87,7 @@ The **Custom ▾** button drops down the current view's custom properties as key
 | **+ Folder** (panel header) | New folder at the top |
 | Right-click a row | Set to true/false, Edit value / Edit as JSON, Copy value, Copy path, Paste value, New folder here, Put back / Move out of folder, Hide / Unhide, Show full path of moved props, Reset folders & order |
 | **n hidden** (panel header, once something is hidden) | Show / hide the hidden props (shown dimmed, right-click > Unhide) |
+| **Layout ▾** (panel header) | Save to / apply / delete (×) a preset file in `presets/`, the same for presets kept in the Designer (this gateway only), Copy layout from another view, Undo last layout change, Reset |
 | Right-click a folder | Rename, Open by default, New folder inside, Delete folder (keep contents), Reset folders & order |
 
 - Edited text stays text for a string prop; for any other prop it is read as JSON (`12`, `true`, `"text"`, `null`, `{...}`) and falls back to text. Objects and arrays are edited as JSON from the menu (Ctrl+Enter saves).
@@ -97,6 +99,8 @@ The **Custom ▾** button drops down the current view's custom properties as key
   - Rows can't be dropped into a different object or into an array (that would look like moving data); array items keep their index order.
   - **Delete folder** keeps its contents: they take the folder's place.
 - The layout is saved in the Designer's local storage (so per gateway), keyed by project + view path, e.g. `__customPropsOrder:MyProject/Folder/MyView`. Props added later appear at the end; props that no longer exist are dropped from it. **Reset folders & order (this view)** clears it, hidden props included.
+- **Preset files:** **Layout ▾ > Save layout to presets/…** writes the layout to `presets/<name>.json` in this project folder (pretty-printed, so it can be committed and shared); the files there are listed in the menu to apply, with × to delete. The page can't touch the disk itself, so this goes through the injector (see *File bridge* below) and needs it running.
+- **Presets and copying:** a layout only refers to prop paths, so views built with the same custom props can share one. **Layout ▾ > Save layout as preset…** stores the current view's folders, order and hidden props under a name (per gateway, usable from any view or project on it, saved as `__customPropsPreset:<name>`). **Apply preset** or **Copy layout from view** (every other view with a saved layout, this project first) replaces this view's layout: paths this view doesn't have are skipped (the message says how many), props it has in addition go at the end. **Undo last layout change** puts back the layout from before the last apply / copy / reset.
 - **Copy path** copies `view.custom.<path>`, ready for a binding expression.
 - On plain-http gateways the Designer won't let scripts read the system clipboard, so **Paste value** uses the last value copied from this panel (keeping its type).
 - Writes work like `self.view.custom.x = value` in a script: they go to the gateway, a bound prop is overwritten again by its binding, and (like values changed in Preview mode) an unbound value you change can end up saved with the view.
@@ -119,6 +123,10 @@ Toolbar buttons: "−", current zoom % (click to reset), "+".
 Zoom steps range from 1% to 300%. The selected component is re-centered after each zoom.
 
 Also available from the console: `DesignerZoom.zoomIn()`, `.zoomOut()`, `.resetZoom()`, `.setZoom(1.5)`, `.level`
+
+### File bridge (for scripts)
+
+Injected scripts run inside the Designer's browser and can't read or write files. The injector gives every page a CDP binding, `window.__designerToolsBridge(JSON.stringify({ id, op, ... }))`; it handles the request in Python and calls `window.__designerToolsBridgeReply({ id, ok, result | error })` in the page. Operations: `listPresets`, `readPreset` / `writePreset` / `deletePreset` (`name`, and `data` for a write). Only `<name>.json` directly inside `presets/` can be touched: names with path separators, reserved Windows names or leading dots are refused, writes must be a JSON object under 1 MB. Any script in the page (including the gateway's own) could call it, which is why it is limited to that folder.
 
 ## Requirements
 

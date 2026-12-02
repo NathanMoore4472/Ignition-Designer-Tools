@@ -36,6 +36,92 @@ _http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 # before we attached (keyed by session id, value = epoch ms at attach time)
 attach_times: dict[str, float] = {}
 SCRIPTS_DIR = Path(__file__).parent / "scripts"
+
+# ---- File bridge for the injected scripts ----
+# Page scripts can't touch the disk, so each page gets a CDP binding: calling
+# window.__designerToolsBridge(JSON) raises Runtime.bindingCalled here, the request is handled
+# below, and the answer goes back through window.__designerToolsBridgeReply(...).
+# Only <name>.json files directly inside PRESETS_DIR can be listed / read / written / deleted.
+BRIDGE_BINDING = "__designerToolsBridge"
+BRIDGE_REPLY = "__designerToolsBridgeReply"
+PRESETS_DIR = Path(__file__).parent / "presets"
+PRESET_MAX_BYTES = 1_000_000
+_BAD_NAME_CHARS = set('<>:"/\\|?*')
+_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+
+
+def _preset_path(name) -> Path:
+    """presets/<name>.json for a safe name, else ValueError."""
+    if not isinstance(name, str):
+        raise ValueError("missing preset name")
+    name = name.strip()
+    if (not name or len(name) > 100 or name.startswith(".") or name.endswith(".")
+            or any(c in _BAD_NAME_CHARS or ord(c) < 32 for c in name)
+            or name.split(".")[0].upper() in _RESERVED_NAMES):
+        raise ValueError(f"not a valid preset name: {name!r}")
+    path = (PRESETS_DIR / f"{name}.json").resolve()
+    if path.parent != PRESETS_DIR.resolve():
+        raise ValueError(f"not a valid preset name: {name!r}")
+    return path
+
+
+def handle_bridge_request(req: dict):
+    """Run one bridge request; returns the result or raises with a message for the page."""
+    op = req.get("op")
+    if op == "listPresets":
+        if not PRESETS_DIR.is_dir():
+            return []
+        return sorted((f.stem for f in PRESETS_DIR.glob("*.json") if f.is_file()), key=str.casefold)
+    if op == "readPreset":
+        path = _preset_path(req.get("name"))
+        if not path.is_file():
+            raise ValueError(f"presets/{path.name} doesn't exist")
+        return path.read_text(encoding="utf-8")
+    if op == "writePreset":
+        path = _preset_path(req.get("name"))
+        data = req.get("data")
+        if not isinstance(data, str) or len(data.encode("utf-8")) > PRESET_MAX_BYTES:
+            raise ValueError("preset data missing or too large")
+        layout = json.loads(data)  # only valid JSON is written, pretty-printed for diffs
+        if not isinstance(layout, dict):
+            raise ValueError("preset data must be a JSON object")
+        PRESETS_DIR.mkdir(parents=True, exist_ok=True)
+        existed = path.exists()
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(layout, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        tmp.replace(path)
+        return {"updated": existed}
+    if op == "deletePreset":
+        path = _preset_path(req.get("name"))
+        if path.is_file():
+            path.unlink()
+        return True
+    raise ValueError(f"unknown request: {op!r}")
+
+
+async def answer_bridge_call(ws, msg_id: int, session_id: str, params: dict, label: str) -> int:
+    """Handle Runtime.bindingCalled from a page and send the reply back into it."""
+    try:
+        req = json.loads(params.get("payload") or "{}")
+    except Exception:
+        return msg_id
+    if not isinstance(req, dict):
+        return msg_id
+    reply = {"id": req.get("id")}
+    try:
+        reply["result"] = await asyncio.to_thread(handle_bridge_request, req)
+        reply["ok"] = True
+        if req.get("op") in ("writePreset", "deletePreset"):
+            print(f"[Presets] {req.get('op')} {req.get('name')!r} from {label}")
+    except Exception as exc:
+        reply["ok"] = False
+        reply["error"] = str(exc) or type(exc).__name__
+        print(f"[Presets] {req.get('op')} failed: {reply['error']}")
+    expression = f"window.{BRIDGE_REPLY} && window.{BRIDGE_REPLY}({json.dumps(reply)})"
+    eval_params = {"expression": expression}
+    if params.get("executionContextId"):
+        eval_params["contextId"] = params["executionContextId"]
+    return await send_cdp(ws, "Runtime.evaluate", msg_id, session_id=session_id, params=eval_params)
 IGNORED_TITLES = {"DrawingEditor"}
 
 # JS snippet to strip all injected UI, listeners, observers, and globals from a live tab
@@ -135,7 +221,7 @@ CLEANUP_JS = r"""
     document.body.style.zoom = '';
     removedAny = true;
   }
-  for (const key of ['__toolbarQueue', 'DesignerToolbar', 'DesignerFind', 'DesignerZoom', '__designerZoomLevel']) {
+  for (const key of ['__toolbarQueue', 'DesignerToolbar', 'DesignerFind', 'DesignerZoom', '__designerZoomLevel', '__designerToolsBridgeReply']) {
     if (key in window) {
       delete window[key];
       removedAny = true;
@@ -221,6 +307,10 @@ async def inject_into_session(
     attach_times[session_id] = time.time() * 1000
     msg_id = await send_cdp(ws, "Page.enable", msg_id, session_id=session_id)
     msg_id = await send_cdp(ws, "Runtime.enable", msg_id, session_id=session_id)
+    # File bridge for the scripts (e.g. presets/); stays in place across page reloads
+    msg_id = await send_cdp(
+        ws, "Runtime.addBinding", msg_id, session_id=session_id, params={"name": BRIDGE_BINDING}
+    )
 
     # Always run cleanup first so re-attaching starts from a clean slate
     msg_id = await send_cdp(
@@ -490,6 +580,10 @@ async def watch_engine(host: str, port: int, stop_event: asyncio.Event, clean_on
                         sessions.pop(sid, None)
                         injected_sessions.discard(sid)
                         attach_times.pop(sid, None)
+
+                    elif method == "Runtime.bindingCalled" and session_id in sessions:
+                        if params.get("name") == BRIDGE_BINDING:
+                            msg_id = await answer_bridge_call(ws, msg_id, session_id, params, sessions[session_id])
 
                     elif method in ("Runtime.consoleAPICalled", "Runtime.exceptionThrown") and is_replayed(session_id, params):
                         continue  # console history replayed by Runtime.enable

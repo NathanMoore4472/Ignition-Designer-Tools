@@ -14,6 +14,8 @@
   const ORDER_PREFIX = '__customPropsOrder:';
   // Show moved props by their key only ("speed") instead of "settings.speed": all views
   const SHORT_KEY = '__customPropsShortNames';
+  // Named layouts that can be applied to any view on this gateway
+  const PRESET_PREFIX = '__customPropsPreset:';
   const BUTTON_ID = 'custom-props';
   const MAX_INLINE = 80; // characters of a value shown before it is truncated
   const FOOT_HINT = 'Click flips a boolean · Double-click edits · Drag ⋮⋮ to move · Right-click: more';
@@ -201,7 +203,15 @@
         color: #e4e7ec;
         user-select: none;
       }
+      .menu { max-height: 320px; overflow-y: auto; }
       .menu[hidden] { display: none; }
+      .item { display: flex; align-items: center; gap: 4px; max-width: 300px; }
+      .item .label { overflow: hidden; text-overflow: ellipsis; }
+      .item .del { margin-left: auto; padding: 0 4px; border-radius: 3px; color: #8b949e; }
+      .item .del:hover { background: rgba(239, 68, 68, 0.25); color: #fca5a5; }
+      .mhead { padding: 4px 8px 2px; color: #8b949e; font-size: 10px; font-weight: 600; }
+      .mnote { padding: 2px 8px 4px; color: #6b7280; font-style: italic; }
+      .menu .edit { width: 180px; flex: none; }
       .item { padding: 4px 8px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
       .item:hover { background: #383e4a; }
       .item.disabled { color: #6b7280; cursor: default; }
@@ -257,6 +267,10 @@
       :host([data-theme="light"]) .item.disabled { color: #9ca3af; }
       :host([data-theme="light"]) .item.disabled:hover { background: none; }
       :host([data-theme="light"]) .sep { background: rgba(0, 0, 0, 0.1); }
+      :host([data-theme="light"]) .mhead,
+      :host([data-theme="light"]) .item .del { color: #6b7280; }
+      :host([data-theme="light"]) .mnote { color: #9ca3af; }
+      :host([data-theme="light"]) .item .del:hover { background: rgba(239, 68, 68, 0.15); color: #b91c1c; }
       :host([data-theme="light"]) .path,
       :host([data-theme="light"]) .twist,
       :host([data-theme="light"]) .val.null,
@@ -266,7 +280,7 @@
     </style>
     <div class="wrap" id="wrap">
       <div class="panel" id="panel">
-        <div class="head"><span class="title">Custom props</span><span class="path" id="path"></span><button class="hbtn" id="hiddenBtn" type="button" tabindex="-1" title="Show / hide the props you have hidden in this view"></button><button class="hbtn" id="addFolder" type="button" tabindex="-1" title="New folder at the top (display only, saved for this view)">+ Folder</button></div>
+        <div class="head"><span class="title">Custom props</span><span class="path" id="path"></span><button class="hbtn" id="hiddenBtn" type="button" tabindex="-1" title="Show / hide the props you have hidden in this view"></button><button class="hbtn" id="layoutBtn" type="button" tabindex="-1" title="Presets, copy a layout from another view, undo, reset">Layout ▾</button><button class="hbtn" id="addFolder" type="button" tabindex="-1" title="New folder at the top (display only, saved for this view)">+ Folder</button></div>
         <input class="filter" id="filter" type="text" placeholder="Filter keys / values" spellcheck="false">
         <div class="list" id="list"></div>
         <div class="foot" id="foot">${FOOT_HINT}</div>
@@ -282,6 +296,7 @@
   const menu = shadow.getElementById('menu');
   const addFolderBtn = shadow.getElementById('addFolder');
   const hiddenBtn = shadow.getElementById('hiddenBtn');
+  const layoutBtn = shadow.getElementById('layoutBtn');
 
   const isTextBox = (el) => el?.tagName === 'INPUT' || el?.tagName === 'TEXTAREA';
 
@@ -614,6 +629,7 @@
     pathEl.textContent = view?.resourcePath || '';
     pathEl.title = view?.resourcePath || '';
     addFolderBtn.style.display = view ? '' : 'none';
+    layoutBtn.style.display = view ? '' : 'none';
     if (!view) hiddenBtn.style.display = 'none';
     const data = read();
     const frag = document.createDocumentFragment();
@@ -893,6 +909,261 @@
     render();
   };
 
+  // ---- Presets, copy from another view, undo ----
+  // A layout only refers to prop paths, so it fits any view with the same custom props:
+  // paths the view doesn't have are skipped, props it has in addition go at the end.
+  let layoutUndo = null; // { key, value } of this view's layout before the last apply / copy / reset
+
+  const backupLayout = () => {
+    const key = orderKey();
+    if (!key) return;
+    let value = null;
+    try { value = localStorage.getItem(key); } catch {}
+    layoutUndo = { key, value };
+  };
+
+  const storageKeys = (prefix) => {
+    const keys = [];
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(prefix)) keys.push(k);
+      }
+    } catch {}
+    return keys;
+  };
+
+  const listPresets = () => storageKeys(PRESET_PREFIX)
+    .map((k) => k.slice(PRESET_PREFIX.length))
+    .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+
+  // Other views on this gateway with a saved layout: this project first, then the rest
+  const listOtherViews = () => {
+    const project = window.__client?.projectName || '';
+    const current = orderKey();
+    return storageKeys(ORDER_PREFIX)
+      .filter((k) => k !== current)
+      .map((k) => {
+        const rest = k.slice(ORDER_PREFIX.length);
+        const i = rest.indexOf('/');
+        return { key: k, project: rest.slice(0, i), path: rest.slice(i + 1) };
+      })
+      .sort((a, b) => ((a.project === project) === (b.project === project)
+        ? `${a.project}/${a.path}`.localeCompare(`${b.project}/${b.path}`)
+        : (a.project === project ? -1 : 1)))
+      .map((v) => ({ ...v, label: v.project === project ? v.path : `${v.project} › ${v.path}` }));
+  };
+
+  // Every prop path a saved layout refers to
+  const pathsIn = (layout) => {
+    const out = [];
+    const walk = (items) => items.forEach((e) => (isFolder(e) ? walk(e.items || []) : typeof e === 'string' && out.push(e)));
+    walk(layout.items || []);
+    return out.concat(layout.hidden || []);
+  };
+
+  // Replace this view's layout with a copy of another (old pre-folders format is fine too)
+  const applyLayoutFrom = (raw, label) => {
+    const data = read();
+    if (!data || !orderKey()) { flash('No view open on this tab.'); return; }
+    let src;
+    try { src = JSON.parse(raw); } catch { flash(`${label} couldn't be read`); return; }
+    if (!src || typeof src !== 'object') { flash(`${label} couldn't be read`); return; }
+    const copy = JSON.parse(JSON.stringify(src.v === 2 ? src : (() => {
+      const { '': top, ...order } = src;
+      return { v: 2, items: Array.isArray(top) ? top : [], order, hidden: [] };
+    })()));
+    const skipped = [...new Set(pathsIn(copy))].filter((p) => getAt(data, p) === undefined);
+    backupLayout();
+    const layout = normalize({ v: 2, items: copy.items || [], order: copy.order || {}, hidden: copy.hidden || [] }, data);
+    saveLayout(storable(layout));
+    folderOpen.clear();
+    showHidden = false;
+    flash(skipped.length
+      ? `Applied ${label}; ${skipped.length} prop${skipped.length > 1 ? 's' : ''} not in this view skipped (Layout ▾ > Undo)`
+      : `Applied ${label} (Layout ▾ > Undo to go back)`);
+    render();
+  };
+
+  const savePreset = (name) => {
+    const data = read();
+    if (!data) return;
+    const existed = listPresets().includes(name);
+    const layout = normalize(loadLayout(), data);
+    try { localStorage.setItem(PRESET_PREFIX + name, JSON.stringify(storable(layout))); } catch { flash("Couldn't save the preset"); return; }
+    flash(existed ? `Updated preset "${name}"` : `Saved preset "${name}"`);
+  };
+
+  // ---- Preset files in the project's presets/ folder (through the injector) ----
+  // The page can't touch the disk: the injector (auto-injector.py) gives every page a CDP
+  // binding, window.__designerToolsBridge(JSON), does the file work and answers through
+  // window.__designerToolsBridgeReply. Without the injector (script pasted by hand) there is
+  // no binding and the menu says so.
+  let bridgeSeq = 0;
+  const bridgePending = new Map(); // id -> { resolve, reject, timer }
+  const hasBridge = () => typeof window.__designerToolsBridge === 'function';
+
+  const bridgeCall = (op, args = {}) => new Promise((resolve, reject) => {
+    if (!hasBridge()) { reject(new Error('the designer-tools injector is not running')); return; }
+    const id = `cp${Date.now().toString(36)}-${++bridgeSeq}`;
+    const timer = setTimeout(() => {
+      bridgePending.delete(id);
+      reject(new Error('no answer from the designer-tools injector'));
+    }, 5000);
+    bridgePending.set(id, { resolve, reject, timer });
+    try {
+      window.__designerToolsBridge(JSON.stringify({ id, op, ...args }));
+    } catch (err) {
+      clearTimeout(timer);
+      bridgePending.delete(id);
+      reject(err);
+    }
+  });
+
+  window.__designerToolsBridgeReply = (msg) => {
+    const p = msg && bridgePending.get(msg.id);
+    if (!p) return;
+    clearTimeout(p.timer);
+    bridgePending.delete(msg.id);
+    if (msg.ok) p.resolve(msg.result); else p.reject(new Error(msg.error || 'failed'));
+  };
+
+  let presetFiles = null;      // names in presets/, null until listed
+  let presetFilesError = null;
+
+  const refreshPresetFiles = () => {
+    if (!hasBridge()) { presetFiles = null; presetFilesError = 'not running'; return Promise.resolve(); }
+    return bridgeCall('listPresets').then((names) => {
+      presetFiles = Array.isArray(names) ? names : [];
+      presetFilesError = null;
+    }, (err) => { presetFilesError = err.message; });
+  };
+
+  const fileLabel = (name) => `presets/${name}.json`;
+
+  const undoLayout = () => {
+    if (!layoutUndo || layoutUndo.key !== orderKey()) return;
+    try {
+      if (layoutUndo.value === null) localStorage.removeItem(layoutUndo.key);
+      else localStorage.setItem(layoutUndo.key, layoutUndo.value);
+    } catch {}
+    layoutUndo = null;
+    folderOpen.clear();
+    flash('Layout change undone');
+    render();
+  };
+
+  // fetch: also (re)list presets/ and redraw the menu once that answers
+  const showLayoutMenu = (fetch = true) => {
+    if (editing) finishEdit();
+    menuTarget = { layout: true };
+    const presets = listPresets();
+    const views = listOtherViews();
+    const items = [{ head: 'Preset files (presets/ folder)' }];
+    if (!hasBridge()) {
+      items.push({ note: 'Needs the designer-tools injector running' });
+    } else {
+      items.push(['savePresetFile', 'Save layout to presets/…']);
+      if (presetFiles === null && !presetFilesError) items.push({ note: 'Loading…' });
+      else if (presetFilesError) items.push({ note: `Couldn't list the folder: ${presetFilesError}` });
+      else if (!presetFiles.length) items.push({ note: 'No preset files yet' });
+      else presetFiles.forEach((n) => items.push(['applyFile', n, undefined, n, n]));
+    }
+    items.push(null, { head: 'Presets (this gateway only)' }, ['savePreset', 'Save layout as preset…']);
+    if (presets.length) presets.forEach((n) => items.push(['applyPreset', n, undefined, n, n]));
+    else items.push({ note: 'No presets yet' });
+    items.push(null, { head: 'Copy layout from view' });
+    if (views.length) views.forEach((v) => items.push(['copyFrom', v.label, undefined, v.key]));
+    else items.push({ note: 'No other view has a layout yet' });
+    const undo = layoutUndo && layoutUndo.key === orderKey();
+    if (undo || hasLayout()) items.push(null);
+    if (undo) items.push(['undoLayout', 'Undo last layout change']);
+    if (hasLayout()) items.push(['resetLayout', 'Reset folders & order (this view)']);
+    const r = layoutBtn.getBoundingClientRect();
+    const scroll = menu.hidden ? 0 : menu.scrollTop;
+    openMenu(items, r.left, r.bottom + 2);
+    menu.scrollTop = scroll;
+    if (fetch && hasBridge()) {
+      refreshPresetFiles().then(() => {
+        // Redraw with the list, unless the menu was closed or a name is being typed
+        if (!menu.hidden && menuTarget?.layout && !menu.querySelector('input')) showLayoutMenu(false);
+      });
+    }
+  };
+
+  // "Save layout as preset…" turns into a name box inside the menu
+  const askPresetName = (item, toFile) => {
+    const input = document.createElement('input');
+    input.className = 'edit';
+    input.type = 'text';
+    input.spellcheck = false;
+    input.placeholder = toFile ? 'File name, Enter to save' : 'Preset name, Enter to save';
+    item.replaceChildren(input);
+    item.dataset.act = 'naming';
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const name = input.value.trim();
+      if (!name) return;
+      hideMenu();
+      if (toFile) savePresetFile(name); else savePreset(name);
+    });
+    input.focus();
+  };
+
+  const savePresetFile = (name) => {
+    const data = read();
+    if (!data) return;
+    const layout = normalize(loadLayout(), data);
+    bridgeCall('writePreset', { name, data: JSON.stringify(storable(layout)) }).then(
+      (res) => {
+        flash(res?.updated ? `Updated ${fileLabel(name)}` : `Saved ${fileLabel(name)}`);
+        presetFiles = null;
+      },
+      (err) => flash(`Couldn't save ${fileLabel(name)}: ${err.message}`)
+    );
+  };
+
+  const LAYOUT_ACTS = new Set(['savePreset', 'savePresetFile', 'naming', 'applyPreset', 'applyFile', 'copyFrom', 'undoLayout']);
+
+  const layoutAction = (act, arg, e, item) => {
+    if (act === 'naming') return;
+    if (act === 'savePreset') { askPresetName(item, false); return; }
+    if (act === 'savePresetFile') { askPresetName(item, true); return; }
+    if (act === 'applyFile' && e.target.closest('.del')) {
+      bridgeCall('deletePreset', { name: arg }).then(
+        () => { flash(`Deleted ${fileLabel(arg)}`); showLayoutMenu(); },
+        (err) => flash(`Couldn't delete ${fileLabel(arg)}: ${err.message}`)
+      );
+      return;
+    }
+    if (act === 'applyFile') {
+      hideMenu();
+      bridgeCall('readPreset', { name: arg }).then(
+        (raw) => applyLayoutFrom(raw, fileLabel(arg)),
+        (err) => flash(`Couldn't read ${fileLabel(arg)}: ${err.message}`)
+      );
+      return;
+    }
+    if (act === 'applyPreset' && e.target.closest('.del')) {
+      try { localStorage.removeItem(PRESET_PREFIX + arg); } catch {}
+      flash(`Deleted preset "${arg}"`);
+      showLayoutMenu(); // refresh the list
+      return;
+    }
+    hideMenu();
+    if (act === 'applyPreset') {
+      let raw = null;
+      try { raw = localStorage.getItem(PRESET_PREFIX + arg); } catch {}
+      if (raw) applyLayoutFrom(raw, `preset "${arg}"`);
+    } else if (act === 'copyFrom') {
+      let raw = null;
+      try { raw = localStorage.getItem(arg); } catch {}
+      const label = arg.slice(arg.lastIndexOf('/') + 1);
+      if (raw) applyLayoutFrom(raw, `the layout of ${label}`);
+    } else if (act === 'undoLayout') undoLayout();
+  };
+
   // ---- Right-click menu ----
   let menuTarget = null; // { row, path } or { row, folder }
 
@@ -928,26 +1199,41 @@
       items.push(null, ['shortNames', 'Show full path of moved props', !shortNames]);
     }
     if (hasLayout()) items.push(null, ['resetLayout', 'Reset folders & order (this view)']);
+    openMenu(items, clientX, clientY);
+  };
+
+  // Menu entries: null = separator, { head } = section title, { note } = dim text, or
+  // [act, label, tick (true/false/undefined = no tick column), arg, deleteArg (adds a ×)]
+  function openMenu(items, clientX, clientY) {
     menu.replaceChildren(...items.map((it) => {
       const el = document.createElement('div');
       if (!it) { el.className = 'sep'; return el; }
+      if (it.head) { el.className = 'mhead'; el.textContent = it.head; return el; }
+      if (it.note) { el.className = 'mnote'; el.textContent = it.note; return el; }
+      const [act, label, tick, arg, delArg] = it;
       el.className = 'item';
-      el.dataset.act = it[0];
-      if (it.length > 2) {
-        el.append(Object.assign(document.createElement('span'), { className: 'tick', textContent: it[2] ? '✓' : '' }));
+      el.dataset.act = act;
+      if (arg !== undefined) el.dataset.arg = arg;
+      el.title = label;
+      if (tick !== undefined) {
+        el.append(Object.assign(document.createElement('span'), { className: 'tick', textContent: tick ? '✓' : '' }));
       }
-      el.append(it[1]);
+      el.append(Object.assign(document.createElement('span'), { className: 'label', textContent: label }));
+      if (delArg !== undefined) {
+        el.append(Object.assign(document.createElement('span'), { className: 'del', textContent: '×', title: 'Delete' }));
+      }
       return el;
     }));
     // The panel is scaled for the Designer zoom, so convert window px to its own px
     menu.hidden = false;
+    menu.scrollTop = 0;
     const w = wrap.getBoundingClientRect();
     const scale = wrap.offsetWidth ? w.width / wrap.offsetWidth : 1;
     const x = (clientX - w.left) / scale;
     const y = (clientY - w.top) / scale;
     menu.style.left = `${Math.max(0, Math.min(x, wrap.offsetWidth - menu.offsetWidth))}px`;
     menu.style.top = `${Math.max(0, Math.min(y, wrap.offsetHeight - menu.offsetHeight))}px`;
-  };
+  }
 
   // Where "New folder here" goes for a row: its own layout container, or for a row inside an
   // object, next to the object's row in the layout
@@ -964,7 +1250,10 @@
   };
 
   menu.addEventListener('click', async (e) => {
-    const act = e.target.closest?.('[data-act]')?.dataset.act;
+    if (isTextBox(e.target)) return;
+    const item = e.target.closest?.('[data-act]');
+    const act = item?.dataset.act;
+    if (LAYOUT_ACTS.has(act)) { layoutAction(act, item.dataset.arg, e, item); return; }
     const target = menuTarget;
     hideMenu();
     if (!act || !target) return;
@@ -977,10 +1266,11 @@
       return;
     }
     if (act === 'resetLayout') {
+      backupLayout();
       resetLayout();
       folderOpen.clear();
       showHidden = false;
-      flash('Folders & order reset for this view');
+      flash('Folders & order reset for this view (Layout ▾ > Undo to go back)');
       render();
       return;
     }
@@ -1034,10 +1324,14 @@
 
   // A click anywhere else in the panel closes the menu
   wrap.addEventListener('pointerdown', (e) => {
-    if (!menu.hidden && !e.composedPath().includes(menu)) hideMenu();
+    const path = e.composedPath();
+    if (!menu.hidden && !path.includes(menu) && !path.includes(layoutBtn)) hideMenu();
   });
 
   addFolderBtn.addEventListener('click', () => createFolder('', null));
+  layoutBtn.addEventListener('click', () => {
+    if (!menu.hidden && menuTarget?.layout) hideMenu(); else showLayoutMenu();
+  });
   hiddenBtn.addEventListener('click', () => {
     showHidden = !showHidden;
     flash(showHidden ? 'Showing hidden props (dimmed); right-click > Unhide' : 'Hidden props hidden again');
@@ -1324,6 +1618,7 @@
     window.removeEventListener('keydown', keyCloser, true);
     window.removeEventListener('resize', resizer);
     delete window.__customPropsCleanup;
+    delete window.__designerToolsBridgeReply;
     delete window.DesignerCustomProps;
   };
 
