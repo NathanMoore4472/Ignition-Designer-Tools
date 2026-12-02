@@ -1,7 +1,10 @@
 """Give each Designer its own Chromium debug port, so the injector can reach every open Designer.
 
 Every Designer starts its embedded Chromium engines with --remote-debugging-port=9222 unless its JVM
-is given -Dignition.jxBrowser.debugPort=<port>. A port can only be bound once (once on 127.0.0.1 and
+is given the debug-port system property. Its name depends on the Ignition version: 8.1 reads
+-Dignition.jxBrowser.debugPort=<port>, 8.3 and later read -Dignition.client.jxBrowser.debugPort=<port>
+(or the legacy -Dignition.jxbrowser.debugPort, lower-case b). Java property names are case-sensitive,
+so an 8.3 Designer silently ignores the 8.1 spelling. This tool writes both names. A port can only be bound once (once on 127.0.0.1 and
 once on [::1]), so with several Designers open only the first one launched could be reached on 9222.
 
 This tool sets that JVM argument per gateway in the Designer Launcher's config
@@ -34,9 +37,14 @@ PORT_FIRST = 9222
 PORT_LAST = 9241
 DEBUG_PORTS = range(PORT_FIRST, PORT_LAST + 1)  # where the injector looks for Designers
 DEFAULT_PORT = 9222                              # Ignition's own default
-PROP = "ignition.jxBrowser.debugPort"
-ARG_RE = re.compile(r"^\s*-D" + re.escape(PROP) + r"=(.*?)\s*$")
-CMD_PORT_RE = re.compile(r"-D" + re.escape(PROP) + r"=(\d+)")
+# Written for every gateway: 8.1 reads the first, 8.3+ the second. The launcher shares one config
+# across versions, so the version a gateway runs isn't known here; unknown properties are harmless.
+PROPS = ("ignition.jxBrowser.debugPort", "ignition.client.jxBrowser.debugPort")
+# Also recognised when reading: the 8.3+ legacy alias
+_PROP_RE = r"ignition\.(?:client\.jxBrowser|jxBrowser|jxbrowser)\.debugPort"
+ARG_RE = re.compile(r"^\s*-D" + _PROP_RE + r"=(.*?)\s*$")
+# The port Chromium was really started on (the JVM argument may have been ignored)
+ENGINE_PORT_RE = re.compile(r"--remote-debugging-port=(\d+)")
 # The Designer's JVM is launched with its gateway: 8.3+ "-Dignition.gateway.addr.0=", 8.1 "-Djavaws.sr.gateway.addr.0="
 GATEWAY_ARG_RE = re.compile(r"-D(?:ignition|javaws\.sr)\.gateway\.addr\.0=(https?://[^\s\"]+)")
 LAUNCHER_FILE = Path.home() / ".ignition" / "clientlauncher-data" / "designer-launcher.json"
@@ -108,7 +116,7 @@ def debug_endpoints() -> list[tuple[str, int]]:
 _PROCS_PS = (
     "Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{ pid = $_.ProcessId; "
     "ppid = $_.ParentProcessId; name = [string]$_.Name; "
-    "cmd = $(if ($_.Name -match '^(java|javaw)\\.exe$') { [string]$_.CommandLine } else { '' }) } } "
+    "cmd = $(if ($_.Name -match '^(java|javaw|chromium)\\.exe$') { [string]$_.CommandLine } else { '' }) } } "
     "| ConvertTo-Json -Compress"
 )
 
@@ -126,14 +134,19 @@ class Snapshot:
             for p in procs if isinstance(procs, list) else [procs]:
                 if isinstance(p, dict) and isinstance(p.get("pid"), int):
                     self.procs[p["pid"]] = p
-        # Open Designer JVMs: pid -> (gateway, port it asked for)
-        self.designers: dict[int, tuple[str, int]] = {}
+        # Open Designer JVMs: pid -> gateway
+        self.designers: dict[int, str] = {}
         for pid, p in self.procs.items():
             cmd = p.get("cmd") or ""
             m = GATEWAY_ARG_RE.search(cmd)
             if m and "DesignerStartupHook" in cmd:
-                port = CMD_PORT_RE.search(cmd)
-                self.designers[pid] = (normalize(m.group(1)), int(port.group(1)) if port else DEFAULT_PORT)
+                self.designers[pid] = normalize(m.group(1))
+        # Ports each Designer's Chromium engines were started on (whatever the JVM was asked for)
+        self.engine_ports: dict[int, set[int]] = {pid: set() for pid in self.designers}
+        for pid, p in self.procs.items():
+            m = ENGINE_PORT_RE.search(p.get("cmd") or "")
+            if m and p.get("ppid") in self.designers:
+                self.engine_ports[p["ppid"]].add(int(m.group(1)))
         # Open Designer Launchers (any installed version): designerlauncher.exe hands over to its
         # bundled javaw.exe running ...launcher.designer.DesignerLauncher, then exits
         self.launchers: dict[int, str] = {}
@@ -153,7 +166,7 @@ class Snapshot:
         """Gateway of the Designer that owns pid (the JVM itself or one of its Chromium processes)."""
         for _ in range(4):
             if pid in self.designers:
-                return self.designers[pid][0]
+                return self.designers[pid]
             pid = (self.procs.get(pid) or {}).get("ppid")
             if not pid:
                 return None
@@ -168,12 +181,21 @@ class Snapshot:
             seen.add(pid)
             gw = self.designer_of(pid)
             name = (self.procs.get(pid) or {}).get("name") or "a process"
-            result.append((gw, f"the {gw} Designer" if gw else f"{name} (PID {pid})"))
+            entry = (gw, f"the {gw} Designer" if gw else f"{name} (PID {pid})")
+            if entry not in result:  # a Designer listens from several processes (IPv4 and IPv6)
+                result.append(entry)
         return result
 
     def designer_ports(self, gateway: str) -> set[int]:
-        """Ports the open Designers of gateway asked for (set when each was launched)."""
-        return {port for gw, port in self.designers.values() if gw == gateway}
+        """Ports the open Designers of gateway started their browser engines on."""
+        return {port for pid, gw in self.designers.items() if gw == gateway for port in self.engine_ports[pid]}
+
+    def designer_open(self, gateway: str) -> bool:
+        return gateway in self.designers.values()
+
+    def reachable(self, gateway: str, port: int) -> bool:
+        """True if an open Designer of gateway is listening on port (so the injector can reach it)."""
+        return any(gw == gateway for gw, _ in self.holders(port))
 
 
 def close_launchers(launchers: dict[int, str], timeout: float = 20) -> bool:
@@ -213,6 +235,16 @@ def _arg_port(args) -> int | str | None:
     return None
 
 
+def _port_args(port: int) -> list[str]:
+    return [f"-D{prop}={port}" for prop in PROPS]
+
+
+def _complete(args, port) -> bool:
+    """True if args set port under every name in PROPS (so every Ignition version honours it)."""
+    have = {str(a).strip() for a in args or []}
+    return all(a in have for a in _port_args(port))
+
+
 def entries(data: dict) -> list[dict]:
     """One dict per gateway in the launcher: name, gateway, port (as configured now)."""
     default = _arg_port(((data.get("global") or {}).get("client.defaults") or {}).get("jvm.arguments"))
@@ -225,15 +257,18 @@ def entries(data: dict) -> list[dict]:
             "name": app.get("name") or f"Gateway {i + 1}",
             "gateway": normalize(((app.get("gateway.info") or {}).get("gateway.address")) or ""),
             "explicit": explicit is not None,
+            # Set under only some of the property names: a Designer of another version ignores it
+            "incomplete": explicit is not None and not _complete(app.get("jvm.arguments"), explicit),
             "port": explicit if explicit is not None else default,
         })
     return result
 
 
 def changed_ports(rows: list[dict], ports: list) -> dict[tuple[str, str], int]:
-    """{(name, gateway): port} for the rows whose valid proposed port differs from the current one."""
+    """{(name, gateway): port} for the rows whose valid proposed port differs from the current one,
+    or is set under only some of the property names."""
     return {(r["name"], r["gateway"]): parse_port(p) for r, p in zip(rows, ports)
-            if parse_port(p) is not None and parse_port(p) != r["port"]}
+            if parse_port(p) is not None and (parse_port(p) != r["port"] or r.get("incomplete"))}
 
 
 def save(changes: dict[tuple[str, str], int], log=print) -> int:
@@ -246,7 +281,7 @@ def save(changes: dict[tuple[str, str], int], log=print) -> int:
         if key not in changes:
             continue
         args = [a for a in (app.get("jvm.arguments") or []) if str(a).strip() and not ARG_RE.match(str(a))]
-        args.append(f"-D{PROP}={changes[key]}")
+        args += _port_args(changes[key])
         if args != app.get("jvm.arguments"):
             app["jvm.arguments"] = args
             changed += 1
@@ -279,7 +314,10 @@ def assess(rows: list[dict], ports: list, snap: Snapshot) -> list[tuple[str, str
         holders = snap.holders(port)
         others = [(gw, desc) for gw, desc in holders if gw != row["gateway"]]
         if not others:
-            notes.append("In use by this gateway's Designer" if holders else "Free")
+            if holders:
+                notes.append("In use by this gateway's Designer")
+            elif not snap.designer_open(row["gateway"]):
+                notes.append("Free")
         for gw, desc in others:
             if gw and port_of.get(gw) not in (None, port):
                 # That Designer moves to another port when it is relaunched
@@ -291,10 +329,20 @@ def assess(rows: list[dict], ports: list, snap: Snapshot) -> list[tuple[str, str
         if port not in DEBUG_PORTS:
             level = max(level, "warn", key=LEVELS.index)
             notes.append(f"Outside {PORT_FIRST}-{PORT_LAST}: the injector won't look here")
-        running = snap.designer_ports(row["gateway"])
-        if running and port not in running:
+        if row.get("incomplete") and port == row["port"]:
             level = max(level, "warn", key=LEVELS.index)
-            notes.append(f"Open Designer uses {', '.join(map(str, sorted(running)))}; relaunch it to apply")
+            notes.append("Not set for Ignition 8.3+ (which ignores the 8.1 property name); Save to fix")
+        if snap.designer_open(row["gateway"]):
+            running = snap.designer_ports(row["gateway"])
+            unreachable = sorted(p for p in running if not snap.reachable(row["gateway"], p))
+            if running and port not in running:
+                level = max(level, "warn", key=LEVELS.index)
+                notes.append(f"Open Designer's browser is on {', '.join(map(str, sorted(running)))}; relaunch it to apply")
+            for p in unreachable:
+                level = max(level, "warn", key=LEVELS.index)
+                held = [desc for gw, desc in snap.holders(p) if gw != row["gateway"]]
+                notes.append(f"Open Designer couldn't listen on {p}" + (f" (held by {', '.join(held)})" if held else "")
+                             + ", so no toolbar")
         results.append((level, "; ".join(notes)))
     return results
 

@@ -19,7 +19,7 @@ for _stream in (sys.stdout, sys.stderr):
         pass
 
 # Each Designer starts its embedded Chromium engines on one debug port: 9222, or the one set with
-# -Dignition.jxBrowser.debugPort (services/debug_ports.py sets a different one per gateway, so
+# -Dignition.jxBrowser.debugPort (8.1) / -Dignition.client.jxBrowser.debugPort (8.3+) (services/debug_ports.py sets a different one per gateway, so
 # several Designers can be open at once). A Designer has more than one engine on that port: the
 # first to bind gets 127.0.0.1, the next falls back to [::1], and which engine holds the
 # Perspective pages varies per launch. So every (address, port) found listening in

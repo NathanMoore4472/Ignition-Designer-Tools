@@ -148,7 +148,7 @@ Files starting with `_`, and files with neither `run` nor `MENU`, are not run; s
 
 The injector reaches a Designer through its embedded browser's debug port. Every Designer uses port 9222 unless told otherwise, and only one can have it, so with several Designers open only the first one launched gets the toolbar.
 
-The fix is a JVM argument per gateway in the Designer Launcher, e.g. `-Dignition.jxBrowser.debugPort=9223`. Tray menu **Designer Debug Ports...** sets these for you: it lists every gateway in the Designer Launcher with its port and whether that port is free, in use by that gateway's Designer, or taken by something else. Edit a port by hand, or click **Auto-assign** to give every gateway a free port of its own (ports that already work are kept), then **Save**.
+The fix is a JVM argument per gateway in the Designer Launcher. Its name depends on the Ignition version: 8.1 reads `-Dignition.jxBrowser.debugPort=9223`, 8.3 and later read `-Dignition.client.jxBrowser.debugPort=9223` and silently ignore the 8.1 name (Java property names are case-sensitive), so the tool writes both. Tray menu **Designer Debug Ports...** sets these for you: it lists every gateway in the Designer Launcher with its port and whether that port is free, in use by that gateway's Designer, or taken by something else. Edit a port by hand, or click **Auto-assign** to give every gateway a free port of its own (ports that already work are kept), then **Save**.
 
 - The injector and the trial-reset service look on ports **9222-9241**, so keep ports in that range.
 - A new port takes effect the next time that Designer is launched.
