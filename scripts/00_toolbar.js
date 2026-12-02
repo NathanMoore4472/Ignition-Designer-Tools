@@ -697,6 +697,7 @@
     setTheme,
     get theme() { return theme; },
     get mode() { return mode; },
+    baseScale, // scale that shows popups at their normal size whatever the Designer zoom
     relayout
   };
 

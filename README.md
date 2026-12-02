@@ -15,7 +15,8 @@ designer-tools/
 ├── scripts/                  # JS injected into every Designer session (toolbar buttons etc.)
 │   ├── 00_toolbar.js         # Toolbar docked in the ruler bar or floating (Ctrl + \, right-click for options)
 │   ├── 01_zoom-controls.js   # Zoom in / out / reset (Alt+= / Alt+- / Alt+0)
-│   └── 02_designer-find.js   # Auto-follow & Center (F / Shift+F)
+│   ├── 02_designer-find.js   # Auto-follow & Center (F / Shift+F)
+│   └── 03_custom-props.js    # View/edit the current view's custom props (live)
 └── services/                 # Python background services run by the tray runner
     ├── debug_ports.py        # Gives each Designer its own debug port, so several can be open at once
     ├── trial_reset.py        # Resets the gateway's 2-hour trial when it expires
@@ -27,6 +28,7 @@ This means you can use numbered prefixes to change the order that icons appear i
 
 Scripts add buttons to the toolbar with `window.DesignerToolbar.register({ id, label, title, active, onClick })`
 (or push the same config onto `window.__toolbarQueue` if the toolbar hasn't loaded yet).
+Register once `document.body` exists (else on `DOMContentLoaded`), like the existing scripts: when a Designer page loads, every script is injected before the page exists, and a script that registers immediately would put its buttons ahead of earlier files'.
 
 Logs are saved to `background_script.log` on each run; the log is cleared after every restart.
 Upon quitting, a clean up is performed and the toolbar is removed from any Designer sessions.
@@ -69,6 +71,41 @@ From the console: `DesignerToolbar.setMode('docked' | 'above' | 'floating')`, `D
 
 - **Zoom-to-Fit OFF:** centering only pans.
 - **Zoom-to-Fit ON:** centering also zooms so the whole selection fits on screen (e.g. selecting a container shows all its children). Never zooms in past 100%. Requires the zoom controls script to be loaded too.
+
+### Custom props
+
+The **Custom ▾** button drops down the current view's custom properties as key / value rows, read live from the Perspective client store (it updates while open as bindings change), and lets you change them.
+
+| Action | Result |
+|---|---|
+| Click a boolean | Flip it (true ↔ false) |
+| Click an object / array | Expand / collapse it |
+| Double-click a value | Edit it in place: Enter or clicking away saves, Esc cancels |
+| Drag a row's `⋮⋮` grip (shows on hover) | Move it: reorder, drop it into / out of a folder, or pull a member out of its object (see Folders) |
+| Click / double-click a folder | Open / close it (this session) / rename it |
+| **+ Folder** (panel header) | New folder at the top |
+| Right-click a row | Set to true/false, Edit value / Edit as JSON, Copy value, Copy path, Paste value, New folder here, Put back / Move out of folder, Hide / Unhide, Show full path of moved props, Reset folders & order |
+| **n hidden** (panel header, once something is hidden) | Show / hide the hidden props (shown dimmed, right-click > Unhide) |
+| Right-click a folder | Rename, Open by default, New folder inside, Delete folder (keep contents), Reset folders & order |
+
+- Edited text stays text for a string prop; for any other prop it is read as JSON (`12`, `true`, `"text"`, `null`, `{...}`) and falls back to text. Objects and arrays are edited as JSON from the menu (Ctrl+Enter saves).
+- **Folders and order are display only.** Every prop row still reads and writes its real path, wherever it is shown, so nothing about the view changes.
+  - Folders can be nested, and each is open or closed by default (right-click > **Open by default**); clicking one opens / closes it for this session only.
+  - A member of an object can be dragged out into a folder or the top level. It then shows its real path, the parent part dimmed (`settings.`**speed**), and its object says *n shown elsewhere* (it is still part of that object, e.g. for **Edit as JSON**). **Put back** returns it, as does dragging it back into its object.
+  - **Show full path of moved props** (right-click, ticked by default) can be turned off to show moved props by their key only (`speed`); hovering still shows the full path. This setting applies to every view.
+  - **Hide** takes a prop out of the list for this view. Hiding an object hides it and the members still inside it, but not members you moved elsewhere, so you can keep e.g. `settings.speed` in a folder and hide `settings` itself. The **n hidden** header button shows them again.
+  - Rows can't be dropped into a different object or into an array (that would look like moving data); array items keep their index order.
+  - **Delete folder** keeps its contents: they take the folder's place.
+- The layout is saved in the Designer's local storage (so per gateway), keyed by project + view path, e.g. `__customPropsOrder:MyProject/Folder/MyView`. Props added later appear at the end; props that no longer exist are dropped from it. **Reset folders & order (this view)** clears it, hidden props included.
+- **Copy path** copies `view.custom.<path>`, ready for a binding expression.
+- On plain-http gateways the Designer won't let scripts read the system clipboard, so **Paste value** uses the last value copied from this panel (keeping its type).
+- Writes work like `self.view.custom.x = value` in a script: they go to the gateway, a bound prop is overwritten again by its binding, and (like values changed in Preview mode) an unbound value you change can end up saved with the view.
+- The filter box matches keys and values at any depth. Hover a row for its full path and value.
+- A yellow / red dot marks uncertain / bad quality (e.g. a failing binding).
+- Esc closes the menu, cancels an edit, or closes the panel; a click elsewhere also closes it.
+
+From the console: `DesignerCustomProps.read()` returns the custom props as a plain object, `DesignerCustomProps.write('a.b', value)` sets one.
+Under the hood each Designer view tab is its own page, so the view is `window.__client.page.rootView`, and `rootView.custom` (likewise `.params`) is a property tree: `.read()` for the whole object, `.read('a.b[0]')` for one path, `.readKeys(path)`, `.qualityOf(path)`, `.subscribe(cb)`, `.write(path, value)` (creates the key if it doesn't exist). There is no `.readValue()`.
 
 ### Zoom
 

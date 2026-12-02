@@ -194,8 +194,10 @@
   window.__centerSelectionHandler = (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.code !== 'KeyF' && e.code !== 'KeyZ') return;
-    const tag = e.target?.tagName;
-    if (e.target?.isContentEditable || tag === 'INPUT' || tag === 'TEXTAREA') return;
+    // composedPath: a text box inside a toolbar popup's shadow DOM shows up as its host here
+    const target = e.composedPath?.()[0] || e.target;
+    const tag = target?.tagName;
+    if (target?.isContentEditable || tag === 'INPUT' || tag === 'TEXTAREA') return;
 
     // Shift + Z toggles zoom-to-fit
     if (e.code === 'KeyZ') {

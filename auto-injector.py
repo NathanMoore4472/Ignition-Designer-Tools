@@ -64,6 +64,14 @@ CLEANUP_JS = r"""
     document.getElementById('__ignition-custom-toolbar-restore').remove();
     removedAny = true;
   }
+  if (window.__customPropsCleanup) {
+    window.__customPropsCleanup();
+    removedAny = true;
+  }
+  if (document.getElementById('__ignition-custom-props-panel')) {
+    document.getElementById('__ignition-custom-props-panel').remove();
+    removedAny = true;
+  }
   if (window.__toolbarDockObserver) {
     window.__toolbarDockObserver.disconnect();
     delete window.__toolbarDockObserver;
