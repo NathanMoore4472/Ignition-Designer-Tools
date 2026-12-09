@@ -35,7 +35,7 @@ final class TagTreeFilter {
     /** Don't auto-expand more folders than this (each unloaded folder is a browse). */
     private static final int MAX_AUTO_EXPAND = 400;
     /** Above this many matches, filter but don't auto-expand. */
-    private static final int MAX_MATCHES_TO_EXPAND = 1000;
+    private static final int MAX_MATCHES_TO_EXPAND = 1000; // shallowest matches (see apply)
     private static final String TYPES = "_types_";
 
     private final TreeTablePanel panel;
@@ -49,6 +49,8 @@ final class TagTreeFilter {
 
     private Set<String> matches = Collections.emptySet();
     private Set<String> ancestors = Collections.emptySet();
+    /** Matches with no matching folder above them; auto-expand is skipped when there are too many. */
+    private int topMatches;
     private boolean expandScheduled;
     private Runnable onRootChanged = () -> { };
 
@@ -68,11 +70,33 @@ final class TagTreeFilter {
 
     /** Shows only these paths (relative, any case), their folders and their contents. */
     void apply(Collection<String> relativeMatches) {
+        apply(relativeMatches, name -> false);
+    }
+
+    /**
+     * @param opensItself tested with a shallowest match's own name (last path part): when it matches, that
+     *     node is opened one level too, so searching "240098" shows the 240098 folder's children (collapsed)
+     */
+    void apply(Collection<String> relativeMatches, java.util.function.Predicate<String> opensItself) {
         Set<String> m = new HashSet<>();
-        Set<String> a = new HashSet<>();
         for (String rel : relativeMatches) {
-            String lower = rel.toLowerCase(Locale.ROOT);
-            m.add(lower);
+            m.add(rel.toLowerCase(Locale.ROOT));
+        }
+        // Expand down to the shallowest matches: a match inside a matching folder (e.g. the tags in
+        // "CC24/240098" when searching "240098") is shown but doesn't open its folders. A shallowest match whose
+        // own name matches is opened one level, so its children show, collapsed; with "240098/" the children
+        // are the shallowest matches and stay closed. "a" is the set of paths to expand (and always show).
+        Set<String> a = new HashSet<>();
+        int top = 0;
+        for (String rel : m) {
+            if (insideMatch(rel, m)) {
+                continue;
+            }
+            top++;
+            if (opensItself.test(rel.substring(rel.lastIndexOf('/') + 1))) {
+                a.add(rel); // the search names this node itself: open it, so its children show
+            }
+            String lower = rel;
             int slash = lower.lastIndexOf('/');
             while (slash > 0) {
                 lower = lower.substring(0, slash);
@@ -84,6 +108,7 @@ final class TagTreeFilter {
         }
         matches = m;
         ancestors = a;
+        topMatches = top;
 
         if (model == null) {
             wrap();
@@ -93,9 +118,22 @@ final class TagTreeFilter {
             return;
         }
         notifyRowModel();
-        if (matches.size() <= MAX_MATCHES_TO_EXPAND) {
+        if (topMatches <= MAX_MATCHES_TO_EXPAND) {
             expandTowardMatches();
         }
+    }
+
+    /** Whether a folder above this path is itself a match. */
+    private static boolean insideMatch(String rel, Set<String> matches) {
+        int slash = rel.lastIndexOf('/');
+        while (slash > 0) {
+            rel = rel.substring(0, slash);
+            if (matches.contains(rel)) {
+                return true;
+            }
+            slash = rel.lastIndexOf('/');
+        }
+        return false;
     }
 
     /** Removes the filter and puts back the folders that were expanded before filtering. */
@@ -286,7 +324,7 @@ final class TagTreeFilter {
                 onRootChanged.run(); // provider switched or tree reset: search again
                 return;
             }
-            if (matches.size() <= MAX_MATCHES_TO_EXPAND) {
+            if (topMatches <= MAX_MATCHES_TO_EXPAND) {
                 expandTowardMatches();
             }
         });

@@ -51,7 +51,7 @@
   const readMode = () => {
     try {
       const m = localStorage.getItem(MODE_KEY);
-      return MODES.includes(m) ? m : 'docked';
+      return MODES.includes(m) ? m : 'floating';
     } catch { return 'docked'; }
   };
   let mode = readMode();
