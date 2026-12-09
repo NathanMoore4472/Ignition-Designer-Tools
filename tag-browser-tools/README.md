@@ -29,7 +29,7 @@ In the **Tag Browser right-click menu**:
 
 A **filter box** above the Tag Browser's tabs filters the Tag Browser itself, like the project browser's filter:
 
-- Only matching tags stay in the tree, along with the folders leading to them and everything inside a matching folder. The folders leading to matches expand automatically.
+- Only matching tags stay in the tree, along with the folders leading to them and everything inside a matching folder. The folders leading to the shallowest matches (those not inside another matching folder) expand automatically. A match whose own name fits the search is opened one level, so you see its children, collapsed: searching `240098` opens `CLIENT/SITE/CC24/240098` and shows its folders and tags closed, even though everything inside it matches too. `240098/` gives the same view.
 - The tree is still the real Tag Browser, so right-click, editing, drag and drop and the value columns work as usual.
 - Matching ignores case and looks anywhere in the path inside the provider. Words separated by spaces must all match: `motor speed` finds `Area1/Motor3/Speed`.
 - Wildcards: `*` stands for any characters, `?` for one character. `Area1/*/Speed` and `Pump??/Flow` both work.
@@ -37,7 +37,7 @@ A **filter box** above the Tag Browser's tabs filters the Tag Browser itself, li
 - Enter selects the first match, the down arrow moves into the tree, and Esc clears the filter. Clearing puts back the folders you had expanded before filtering, keeps whatever you selected while filtered, opens its folder and scrolls it to the middle of the view.
 - It filters the Tags tree for the provider picked in the Tag Browser, or the UDT Definitions tree while that tab is showing. Switching tab or provider re-applies the filter.
 - Each provider's paths are read once (a recursive browse) and cached. The ↻ button re-reads them after you add or rename tags; until then, new tags stay hidden while a filter is on.
-- Auto-expand stops after 400 folders, and doesn't happen at all above 1000 matches, because each unopened folder is a browse. The tree is still filtered, so you can open folders yourself.
+- Auto-expand stops after 400 folders, and doesn't happen at all above 1000 shallowest matches (matches not inside another matching folder), because each unopened folder is a browse. The tree is still filtered, so you can open folders yourself.
 - Go to tag, and Go to UDT definition, clear the filter if it would hide the tag they're going to.
 
 How it works: the Tag Browser tree has no filter of its own, so while a filter is on, the tree is given a filtering view of its own model (`FilteredTreeModel`). The view returns the real tag nodes and translates the model's events. The value columns, which listen to the tree's model, are moved onto the view for that time. Clearing the filter puts the original model back.

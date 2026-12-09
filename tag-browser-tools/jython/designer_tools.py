@@ -297,7 +297,7 @@ def _inline(v):
 # ---- search box: filters the Tag Browser tree in place --------------------------------
 
 MAX_AUTO_EXPAND = 400          # don't auto-expand more folders than this (each unloaded folder is a browse)
-MAX_MATCHES_TO_EXPAND = 1000   # above this many matches, filter but don't auto-expand
+MAX_MATCHES_TO_EXPAND = 1000   # above this many shallowest matches, filter but don't auto-expand
 
 
 def _matcher(query):
@@ -461,28 +461,39 @@ class _TreeFilter(object):
         self.expanded_before = []
         self.matches = set()
         self.ancestors = set()
+        self.top_matches = 0
         self.expand_scheduled = False
         self.last_root = None
 
     def is_active(self):
         return self.model is not None
 
-    def apply(self, relative_matches):
-        matches, ancestors = set(), set()
-        for rel in relative_matches:
-            lower = rel.lower()
-            matches.add(lower)
-            parts = lower.split("/")
-            for i in range(1, len(parts)):
-                ancestors.add("/".join(parts[:i]))
-        self.matches, self.ancestors = matches, ancestors
+    def apply(self, relative_matches, opens_itself=lambda name: False):
+        """opens_itself is tested with a shallowest match's own name: when it matches, that node is opened one
+        level too, so searching "240098" shows the 240098 folder's children (collapsed)."""
+        matches = set(rel.lower() for rel in relative_matches)
+        # Expand down to the shallowest matches: a match inside a matching folder (e.g. the tags in
+        # "CC24/240098" when searching "240098") is shown but doesn't open its folders. A shallowest match whose
+        # own name matches is opened one level, so its children show, collapsed; with "240098/" the children
+        # are the shallowest matches and stay closed. "ancestors" is the set of paths to expand (and always show).
+        ancestors, top = set(), 0
+        for rel in matches:
+            parts = rel.split("/")
+            prefixes = ["/".join(parts[:i]) for i in range(1, len(parts))]
+            if any(p in matches for p in prefixes):
+                continue
+            top += 1
+            ancestors.update(prefixes)
+            if opens_itself(parts[-1]):
+                ancestors.add(rel)   # the search names this node itself: open it, so its children show
+        self.matches, self.ancestors, self.top_matches = matches, ancestors, top
         if self.model is None:
             self._wrap()
         self.model.set_filter(self._visible_node)
         if self.tree.getModel() is not self.model:
             return
         self._notify_row_model()
-        if len(self.matches) <= MAX_MATCHES_TO_EXPAND:
+        if self.top_matches <= MAX_MATCHES_TO_EXPAND:
             self._expand_toward_matches()
 
     def clear(self):
@@ -617,7 +628,7 @@ class _TreeFilter(object):
                 self.last_root = root
                 self.on_root_changed()   # provider switched or tree reset: search again
                 return
-            if len(self.matches) <= MAX_MATCHES_TO_EXPAND:
+            if self.top_matches <= MAX_MATCHES_TO_EXPAND:
                 self._expand_toward_matches()
 
         SwingUtilities.invokeLater(run)
@@ -852,7 +863,7 @@ class _SearchPanel(object):
         active = self.active_filter()
         other = self.types_filter if active is self.tags_filter else self.tags_filter
         other.clear()
-        active.apply(matches)
+        active.apply(matches, match)
 
     def _build_index(self, key, provider, types):
         """Runs off the Swing thread: browses the provider (or its UDT definitions) recursively."""

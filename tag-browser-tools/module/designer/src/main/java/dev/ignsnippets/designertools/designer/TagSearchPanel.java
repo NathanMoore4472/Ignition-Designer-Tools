@@ -328,7 +328,7 @@ class TagSearchPanel {
         TagTreeFilter active = activeFilter();
         TagTreeFilter other = active == tagsFilter ? typesFilter : tagsFilter;
         other.clear();
-        active.apply(matches);
+        active.apply(matches, matcher);
     }
 
     /** Words separated by spaces must all match; "*" and "?" are wildcards; case-insensitive, anywhere in the path. */
