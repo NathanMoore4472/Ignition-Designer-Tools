@@ -38,6 +38,7 @@ from javax.swing.tree import DefaultTreeModel, TreePath
 
 MODULE_ID = "dev.ignsnippets.designertools"
 STATE_KEY = "ign_snippets.designerTools.script"
+AGENT_ACTIVE_KEY = "dev.ignsnippets.designertools.agent.active"   # set while the agent version is installed
 GOTO_ACTION_KEY = "ign_snippets.designerTools.gotoTag"
 TYPES = "_types_"
 
@@ -49,6 +50,9 @@ def install(force=False):
     if not force and _module_installed():
         print "Designer Tools module is installed on this gateway; not installing the script version " \
               "(use install(force=True) to install anyway)."
+        return
+    if not force and _agent_active():
+        print "Designer Tools agent is active in this Designer; not installing the script version "               "(use install(force=True) to install anyway)."
         return
     SwingUtilities.invokeLater(_install)
 
@@ -918,6 +922,11 @@ def _module_installed():
         return _context().getModule(MODULE_ID) is not None
     except (Exception, Throwable):
         return False
+
+
+def _agent_active():
+    from java.lang import System
+    return System.getProperties().get(AGENT_ACTIVE_KEY) is not None
 
 
 def _root_pane():

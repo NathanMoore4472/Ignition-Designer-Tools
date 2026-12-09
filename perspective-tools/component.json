@@ -1,0 +1,6 @@
+{
+  "name": "Perspective tools",
+  "description": "Toolbar, auto-follow/center, zoom and custom props in the Perspective Designer (injected over CDP)",
+  "scripts": "scripts",
+  "presets": "presets"
+}

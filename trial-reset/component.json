@@ -1,0 +1,5 @@
+{
+  "name": "Trial reset",
+  "description": "Resets a gateway's 2-hour trial when it expires",
+  "services": ["trial_reset.py"]
+}

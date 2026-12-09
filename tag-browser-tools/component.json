@@ -1,0 +1,5 @@
+{
+  "name": "Tag browser tools",
+  "description": "Tag Browser filter, copy value, go to UDT definition, go to tag (module, script, or Java agent)",
+  "agents": ["module/build/Designer-Tools-agent.jar"]
+}

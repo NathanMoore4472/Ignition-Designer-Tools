@@ -400,7 +400,7 @@ def _run_editor(log) -> None:
     root.title("Designer Debug Ports")
     root.minsize(760, 200)
     try:
-        root.iconbitmap(str(Path(__file__).resolve().parent.parent / "icon.ico"))
+        root.iconbitmap(str(Path(__file__).resolve().parents[2] / "icon.ico"))
     except Exception:
         pass
 

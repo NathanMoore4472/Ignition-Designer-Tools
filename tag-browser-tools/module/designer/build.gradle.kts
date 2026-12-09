@@ -25,3 +25,18 @@ configurations.all {
 tasks.withType<JavaCompile>().configureEach {
     options.encoding = "UTF-8"
 }
+
+// The same classes as a Java agent jar, for loading into a running Designer without installing the module
+// (see dev.ignsnippets.designertools.agent.Boot). Written to build/Designer-Tools-agent.jar.
+val agentJar by tasks.registering(Jar::class) {
+    archiveFileName.set("Designer-Tools-agent.jar")
+    destinationDirectory.set(rootProject.layout.buildDirectory)
+    from(sourceSets.main.get().output)
+    manifest {
+        attributes("Agent-Class" to "dev.ignsnippets.designertools.agent.Boot")
+    }
+}
+
+tasks.named("assemble") {
+    dependsOn(agentJar)
+}

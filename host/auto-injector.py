@@ -19,13 +19,14 @@ for _stream in (sys.stdout, sys.stderr):
         pass
 
 # Each Designer starts its embedded Chromium engines on one debug port: 9222, or the one set with
-# -Dignition.jxBrowser.debugPort (8.1) / -Dignition.client.jxBrowser.debugPort (8.3+) (services/debug_ports.py sets a different one per gateway, so
+# -Dignition.jxBrowser.debugPort (8.1) / -Dignition.client.jxBrowser.debugPort (8.3+) (host/services/debug_ports.py sets a different one per gateway, so
 # several Designers can be open at once). A Designer has more than one engine on that port: the
 # first to bind gets 127.0.0.1, the next falls back to [::1], and which engine holds the
 # Perspective pages varies per launch. So every (address, port) found listening in
 # debug_ports.DEBUG_PORTS gets its own watcher.
 sys.path.insert(0, str(Path(__file__).parent / "services"))
 import debug_ports  # noqa: E402
+import components  # noqa: E402  (host/, the script's own folder)
 
 SCAN_S = 2  # look for newly started / stopped Designer engines this often
 
@@ -35,7 +36,7 @@ _http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 # Runtime.enable replays the page's whole console history; ignore anything logged
 # before we attached (keyed by session id, value = epoch ms at attach time)
 attach_times: dict[str, float] = {}
-SCRIPTS_DIR = Path(__file__).parent / "scripts"
+# Page scripts come from every component that has a "scripts" folder (see components.py)
 
 # ---- File bridge for the injected scripts ----
 # Page scripts can't touch the disk, so each page gets a CDP binding: calling
@@ -44,7 +45,7 @@ SCRIPTS_DIR = Path(__file__).parent / "scripts"
 # Only <name>.json files directly inside PRESETS_DIR can be listed / read / written / deleted.
 BRIDGE_BINDING = "__designerToolsBridge"
 BRIDGE_REPLY = "__designerToolsBridgeReply"
-PRESETS_DIR = Path(__file__).parent / "presets"
+PRESETS_DIR = components.presets_dir() or (Path(__file__).parent / "presets")
 PRESET_MAX_BYTES = 1_000_000
 _BAD_NAME_CHARS = set('<>:"/\\|?*')
 _RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
@@ -248,10 +249,11 @@ def is_replayed(session_id: str | None, params: dict) -> bool:
     return attached is not None and isinstance(ts, (int, float)) and ts < attached - 250
 
 
-def load_scripts(directory: Path) -> list[tuple[str, str]]:
-    directory.mkdir(parents=True, exist_ok=True)
+def load_scripts() -> list[tuple[str, str]]:
+    """Every component's scripts/*.js, in file-name order across components (00_..., 01_..., ...)."""
     scripts = []
-    for js_file in sorted(directory.glob("*.js")):
+    files = [f for d in components.script_dirs() for f in d.glob("*.js")]
+    for js_file in sorted(files, key=lambda f: (f.name.casefold(), str(f))):
         try:
             scripts.append((js_file.name, js_file.read_text(encoding="utf-8")))
         except Exception as e:
@@ -321,9 +323,9 @@ async def inject_into_session(
         params={"expression": CLEANUP_JS},
     )
 
-    scripts = load_scripts(SCRIPTS_DIR)
+    scripts = load_scripts()
     if not scripts:
-        print(f"[Warning] No .js files found in {SCRIPTS_DIR.resolve()}")
+        print("[Warning] No .js files found in any component's scripts folder")
         injected_sessions.add(session_id)
         return msg_id
 
@@ -413,7 +415,6 @@ async def cleanup_all_sessions(
 
 
 async def watch_designer(clean_only: bool = False):
-    SCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
     stop_event = asyncio.Event()
 
     loop = asyncio.get_running_loop()
