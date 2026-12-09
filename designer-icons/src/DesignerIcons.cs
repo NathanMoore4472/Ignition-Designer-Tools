@@ -39,6 +39,18 @@ namespace DesignerIcons
                 return;
             }
 
+            if (args.Length >= 2 && args[0] == "--command")
+            {
+                // Drive the running helper (see CommandPipe.cs); never starts one.
+                string reply = CommandPipe.Send(args[1], 3000);
+                if (reply != null) Console.Out.WriteLine(reply);
+                Environment.Exit(reply != null && reply != "unknown" && !reply.StartsWith("error") ? 0 : 1);
+                return;
+            }
+
+            // --no-tray: no tray icon of its own, for when a launcher shows its menu items instead.
+            bool noTray = Array.IndexOf(args, "--no-tray") >= 0;
+
             bool created;
             using (var mutex = new Mutex(true, "Local\\DesignerIcons.SingleInstance", out created))
             {
@@ -46,7 +58,7 @@ namespace DesignerIcons
                 try { NativeMethods.SetProcessDPIAware(); } catch { } // real pixel sizes for the taskbar icon
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new TrayContext());
+                Application.Run(new TrayContext(noTray));
             }
         }
     }
@@ -73,11 +85,12 @@ namespace DesignerIcons
         bool warnedNoJava;
         ToolStripMenuItem startupItem, standInItem;
         EditorForm editor;
+        Control invoker;                    // runs pipe commands on the UI thread
         TaskbarProxies standIns;            // null when stand-in taskbar buttons are off
         bool restoreButtonsOnce;            // put back buttons a crashed run may have left hidden
         readonly string optionsPath;
 
-        public TrayContext()
+        public TrayContext(bool noTray)
         {
             logPath = Path.Combine(appDir, "log.txt");
             optionsPath = Path.Combine(appDir, "options.ini");
@@ -99,7 +112,7 @@ namespace DesignerIcons
             edit.Font = new Font(edit.Font, FontStyle.Bold);
             menu.Items.Add(edit);
             menu.Items.Add("Re-apply icons now", null, delegate { attached.Clear(); Scan(); });
-            menu.Items.Add("Open folder", null, delegate { Launch(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), "\"" + appDir + "\""); });
+            menu.Items.Add("Open folder", null, delegate { OpenFolder(); });
             startupItem = new ToolStripMenuItem("Start with Windows", null, delegate { ToggleStartup(); });
             startupItem.Checked = IsStartupEnabled();
             menu.Items.Add(startupItem);
@@ -124,7 +137,12 @@ namespace DesignerIcons
                 if (show != null) show.Invoke(tray, null);
             };
             tray.DoubleClick += delegate { OpenEditor(); };
-            tray.Visible = true;
+            tray.Visible = !noTray;
+            if (noTray) Log("Started without a tray icon (--no-tray); driven with --command.");
+
+            invoker = new Control();
+            invoker.CreateControl(); // its handle belongs to this (UI) thread
+            CommandPipe.Serve(HandleCommand, Log);
 
             timer = new System.Windows.Forms.Timer();
             timer.Interval = 2000;
@@ -187,6 +205,55 @@ namespace DesignerIcons
                 File.WriteAllLines(optionsPath, lines.ToArray());
             }
             catch (Exception ex) { Log("options.ini: " + ex.Message); }
+        }
+
+        // ---- commands from CommandPipe (another program, e.g. the launcher) ---
+
+        // Runs on the pipe's thread: answer at once, do the work on the UI thread.
+        string HandleCommand(string command)
+        {
+            switch (command)
+            {
+                case "ping":
+                    return "ok";
+                case "status":
+                    return "standins=" + (standIns != null ? "1" : "0") + ";tray=" + (tray.Visible ? "1" : "0");
+                case "edit":
+                case "reapply":
+                case "standins-on":
+                case "standins-off":
+                case "standins-toggle":
+                case "open-folder":
+                case "show-tray":
+                case "hide-tray":
+                case "exit":
+                    invoker.BeginInvoke((MethodInvoker)delegate { RunCommand(command); });
+                    return "ok";
+                default:
+                    return "unknown";
+            }
+        }
+
+        void RunCommand(string command)
+        {
+            Log("command: " + command);
+            switch (command)
+            {
+                case "edit": OpenEditor(); break;
+                case "reapply": attached.Clear(); Scan(); break;
+                case "standins-on": SetStandIns(true); break;
+                case "standins-off": SetStandIns(false); break;
+                case "standins-toggle": SetStandIns(standIns == null); break;
+                case "open-folder": OpenFolder(); break;
+                case "show-tray": tray.Visible = true; break;
+                case "hide-tray": tray.Visible = false; break;
+                case "exit": ExitThread(); break;
+            }
+        }
+
+        void OpenFolder()
+        {
+            Launch(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), "\"" + appDir + "\"");
         }
 
         void OpenEditor()

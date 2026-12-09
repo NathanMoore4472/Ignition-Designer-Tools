@@ -8,7 +8,7 @@ that gets them into every open Designer automatically.
 | [perspective-tools](perspective-tools/README.md) | Perspective Designer: toolbar, center/auto-follow, zoom, custom props panel | Only by pasting a script into a debugger |
 | [tag-browser-tools](tag-browser-tools/README.md) | Tag Browser: filter by path, copy value, copy as readBlocking, go to UDT definition, go to tag | Yes: as a module (8.3+) or a Jython script (8.1+). The launcher adds it to every Designer as a Java agent |
 | [trial-reset](trial-reset/README.md) | Resets a gateway's 2-hour trial when it expires | Yes: `python trial_reset.py` |
-| [designer-icons](designer-icons/README.md) | Its own icon per Designer (title bar, Alt-Tab, taskbar), styled in an editor | Yes: it is its own tray app (`bin\DesignerIcons.exe`); the launcher doesn't start it yet |
+| [designer-icons](designer-icons/README.md) | Its own icon per Designer (title bar, Alt-Tab, taskbar), styled in an editor | Yes: run `bin\DesignerIcons.exe` for its own tray icon. Under the launcher it has no icon of its own; its menu is in the launcher's |
 | [host](#the-launcher-host) | The launcher: finds Designers, injects scripts, attaches Java agents, runs services, sets debug ports | (it is the launcher) |
 
 Each component has its own README and can be downloaded on its own (see [Download](#download)).
@@ -25,6 +25,7 @@ ignition-designer-tools/
 │   ├── auto-injector.py      # CDP watcher: injects components' scripts into Perspective pages, routes their console
 │   ├── components.py         # finds the components and what each provides (component.json)
 │   └── services/
+│       ├── apps.py           # runs components' helper apps (designer-icons) and puts their menus in the tray
 │       ├── debug_ports.py    # gives each gateway's Designer its own debug port, so several can be open at once
 │       └── java_agents.py    # attaches components' Java agents to every open Designer
 ├── designer-icons/       # component: C# tray app + icon agent (build with designer-icons\build.ps1)
@@ -45,7 +46,12 @@ paths are relative to the component's folder:
   "scripts": "scripts",
   "presets": "presets",
   "services": ["trial_reset.py"],
-  "agents": ["module/build/Designer-Tools-agent.jar"]
+  "agents": ["module/build/Designer-Tools-agent.jar"],
+  "app": {
+    "path": "bin/DesignerIcons.exe",
+    "args": ["--no-tray"],
+    "menu": {"Edit icons...": "edit"}
+  }
 }
 ```
 
@@ -53,6 +59,7 @@ paths are relative to the component's folder:
 - `presets`: the folder the page scripts may read and write through the file bridge (only one component's is used).
 - `services`: Python files run by the launcher (see [Services](#services)).
 - `agents`: Java agent jars attached to every Designer once it has a project open (see [Java agents](#java-agents)).
+- `app`: a helper program the launcher runs (see [Apps](#apps)), started with `args`; `menu` maps tray menu labels to its commands.
 
 To turn a component off without deleting it, put an empty file named `.disabled` in its folder. A new
 component is just a new folder with a `component.json`; the launcher itself doesn't change.
@@ -77,8 +84,9 @@ Double-click `designer-tools.vbs`. An icon appears in your task tray; right-clic
 |---|---|
 | Show Terminal | Opens a live view of the log (also the default on double-click) |
 | Reload Scripts | Cleans up all open Designer sessions, re-injects the components' scripts (picks up edits, new or deleted scripts without restarting the Designer), and restarts the services |
+| *App submenus* | One per helper app, e.g. **Designer icons** > Edit icons... / Re-apply icons now / Stand-in taskbar buttons on/off / Open icons folder |
 | *Service items* | Added by services: **Designer Debug Ports...**, **Re-attach Java agents**, **Reset Trial Now** |
-| Quit | Cleans up all Designer sessions and exits (Java agents stay loaded until the Designer closes) |
+| Quit | Cleans up all Designer sessions, closes the helper apps (Designer icons puts the original icons back) and exits. Java agents stay loaded until the Designer closes |
 
 There is also a `designer-tools` shortcut that you can move wherever you like. Right-click it > **Properties** and change the target path to your install location.
 Logs go to `background_script.log`, cleared on every start.
@@ -128,6 +136,24 @@ component's agent jars to every Designer that has a project open (found by its w
 ```
 python host/services/java_agents.py    # dry run: the JDK, agent jars and open Designers it finds
 ```
+
+### Apps
+
+Some components are separate programs, such as designer-icons (C#: icon rendering, an editor window,
+stand-in taskbar buttons). `host/services/apps.py` runs them under the launcher, so there is one tray icon:
+
+- On start it runs each component's `app` with its `args` (`--no-tray`), or uses a copy that's already
+  running and hides that copy's own tray icon. If the app dies it is started again.
+- Its `menu` becomes a submenu in the tray, each item sending a command to the app.
+- **Quit** closes the apps; **Reload Scripts** leaves them running.
+
+An app's side of this: `<exe> --command <name>` hands the command to the running copy and exits with 0 if
+accepted. It must answer `ping`, close cleanly on `exit`, and hide any tray icon on `hide-tray`.
+
+The apps are single-instance. If a copy that can't take commands is running (an older build, or one from
+another folder), the launcher's copy exits at once; the log says so, and the launcher tries again every minute.
+
+Services may also define `shutdown(log)`, which the launcher calls on **Quit** only.
 
 ## Several Designers at once: debug ports (service)
 

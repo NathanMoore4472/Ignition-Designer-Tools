@@ -3,8 +3,20 @@
 Gives every Ignition Designer its own icon (title bar, Alt-Tab and taskbar), based on the window
 title `<Project> - <Gateway> - Ignition Designer`, and lets you style each one in an editor.
 
-Part of [Ignition Designer Tools](../README.md) (formerly the separate Win-Logo repository). It is a
-standalone tray app with its own icon; it needs nothing else from this repository.
+Part of [Ignition Designer Tools](../README.md) (formerly the separate Win-Logo repository). It works on
+its own, with its own tray icon, or under the launcher (`../host`), which starts it with `--no-tray` and
+shows its menu in the launcher's tray menu (see *Apps* in the main README).
+
+Driving a running copy from another program:
+
+```
+DesignerIcons.exe --no-tray            # start without a tray icon
+DesignerIcons.exe --command <name>     # exit code 0 if the running copy accepted it
+```
+
+Commands: `ping`, `status`, `edit`, `reapply`, `standins-on` / `standins-off` / `standins-toggle`,
+`open-folder`, `show-tray` / `hide-tray`, `exit` (restores the original icons). They travel over a named
+pipe, `DesignerIcons.Commands.<session id>` (`src\CommandPipe.cs`).
 
 ## Using it
 
