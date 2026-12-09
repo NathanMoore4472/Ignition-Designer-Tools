@@ -1,0 +1,14 @@
+{
+  "name": "Designer icons",
+  "description": "Its own icon per Designer (title bar, Alt-Tab, taskbar), styled in an editor",
+  "app": {
+    "path": "bin/DesignerIcons.exe",
+    "args": ["--no-tray"],
+    "menu": {
+      "Edit icons...": "edit",
+      "Re-apply icons now": "reapply",
+      "Stand-in taskbar buttons on/off": "standins-toggle",
+      "Open icons folder": "open-folder"
+    }
+  }
+}

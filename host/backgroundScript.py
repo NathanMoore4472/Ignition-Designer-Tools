@@ -8,10 +8,14 @@ import time
 from PIL import Image, ImageDraw
 import pystray
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))   # host/
+ROOT_DIR = os.path.dirname(BASE_DIR)                     # the repository: components live next to host/
 TARGET_SCRIPT = os.path.join(BASE_DIR, "auto-injector.py")
-LOG_FILE = os.path.join(BASE_DIR, "background_script.log")
-SERVICES_DIR = os.path.join(BASE_DIR, "services")
+LOG_FILE = os.path.join(ROOT_DIR, "background_script.log")
+SERVICES_DIR = os.path.join(BASE_DIR, "services")        # the launcher's own services (debug ports, Java agents)
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+import components  # noqa: E402
 stop_event = threading.Event()
 restart_event = threading.Event()
 reload_lock = threading.Lock()
@@ -21,11 +25,12 @@ current_proc = None
 tray_icon = None
 services_stop = threading.Event()  # replaced on each reload; set to stop the running services
 service_threads = []
+loaded_services = []  # the service modules currently loaded (for their shutdown hooks on Quit)
 
 
 def create_icon_image():
     for icon_name in ("icon.png", "icon.jpg", "icon.ico"):
-        icon_path = os.path.join(BASE_DIR, icon_name)
+        icon_path = os.path.join(ROOT_DIR, icon_name)
         if os.path.exists(icon_path):
             # Image.open is lazy and keeps the file handle open for the life of the
             # image, which locks icon.ico while the tray runs (breaking git checkouts).
@@ -189,23 +194,30 @@ def log_line(msg):
             log_f.write(msg + "\n")
 
 
+def service_paths():
+    """host/services/*.py, then the services each component lists in its component.json."""
+    paths = []
+    if os.path.isdir(SERVICES_DIR):
+        paths += [os.path.join(SERVICES_DIR, f) for f in sorted(os.listdir(SERVICES_DIR))
+                  if f.endswith(".py") and not f.startswith("_")]
+    paths += [str(p) for p in components.service_files(log=log_line)]
+    return paths
+
+
 def load_services():
-    """Import every services/*.py that defines run(stop_event, log) and/or a MENU dict.
+    """Import every service file that defines run(stop_event, log) and/or a MENU dict.
 
     Files starting with "_" are skipped, and files without run/MENU are treated as helpers
-    (services can import them, since services/ is on sys.path).
+    (services can import them, since host/services/ is on sys.path).
     """
     services = []
-    if not os.path.isdir(SERVICES_DIR):
-        return services
     if SERVICES_DIR not in sys.path:
         sys.path.insert(0, SERVICES_DIR)
-    for filename in sorted(os.listdir(SERVICES_DIR)):
-        if not filename.endswith(".py") or filename.startswith("_"):
-            continue
+    for path in service_paths():
+        filename = os.path.basename(path)
         name = filename[:-3]
         try:
-            spec = importlib.util.spec_from_file_location(name, os.path.join(SERVICES_DIR, filename))
+            spec = importlib.util.spec_from_file_location(name, path)
             module = importlib.util.module_from_spec(spec)
             sys.modules[name] = module
             spec.loader.exec_module(module)
@@ -230,19 +242,20 @@ def run_service(module, stop):
 
 
 def start_services():
-    """(Re)load services/*.py, start their run() threads and put their MENU items in the tray menu."""
+    """(Re)load the services, start their run() threads and put their MENU items in the tray menu."""
     global services_stop
     services_stop = threading.Event()
     service_threads.clear()
     service_items = []
-    for module in load_services():
+    loaded_services[:] = load_services()
+    for module in loaded_services:
         if callable(getattr(module, "run", None)):
             t = threading.Thread(target=run_service, args=(module, services_stop), daemon=True,
                                  name=f"service-{module.__name__}")
             t.start()
             service_threads.append(t)
         for label, action in (getattr(module, "MENU", None) or {}).items():
-            service_items.append(pystray.MenuItem(label, service_menu_action(module, label, action)))
+            service_items.append(menu_item(module, label, action))
     if tray_icon is not None:
         tray_icon.menu = build_menu(service_items)
         tray_icon.update_menu()
@@ -268,6 +281,13 @@ def build_menu(service_items):
     )
 
 
+def menu_item(module, label, action):
+    """A MENU entry: a callable becomes an item, a dict of them becomes a submenu."""
+    if isinstance(action, dict):
+        return pystray.MenuItem(label, pystray.Menu(*[menu_item(module, k, v) for k, v in action.items()]))
+    return pystray.MenuItem(label, service_menu_action(module, label, action))
+
+
 def service_menu_action(module, label, action):
     def worker():
         try:
@@ -282,6 +302,13 @@ def service_menu_action(module, label, action):
 def quit_app(icon, item):
     stop_event.set()
     services_stop.set()
+    # Only on Quit (not on Reload): services may define shutdown(log), e.g. to close an app they started
+    for module in loaded_services:
+        if callable(getattr(module, "shutdown", None)):
+            try:
+                module.shutdown(log_line)
+            except Exception as e:
+                log_line(f"[{time.strftime('%H:%M:%S')}] {service_name(module)} shutdown failed: {e!r}")
     with proc_lock:
         stop_child_process(current_proc, timeout=10.0)
     icon.stop()

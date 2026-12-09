@@ -41,7 +41,9 @@ from urllib.parse import urlsplit
 
 import websockets
 
-import debug_ports  # services/ is on sys.path (tray runner, or running this file directly)
+# debug_ports is shared from the launcher (host/services/, on sys.path under the tray runner)
+sys.path.append(str(Path(__file__).resolve().parent.parent / "host" / "services"))
+import debug_ports  # noqa: E402
 
 CONFIG_FILE = Path(__file__).parent / "trial-reset.json"
 BANNERS_PATH = "/data/api/v1/overview/banners"   # 8.3+
@@ -664,7 +666,7 @@ def reset_expired_now(log=print, only: str | None = None) -> None:
 
 
 # ---------------------------------------------------------------- tray-runner service interface
-# backgroundScript.py loads every services/*.py that defines run() and/or MENU (see README).
+# The launcher (host/backgroundScript.py) loads this as a service: trial-reset/component.json lists it.
 
 NAME = "Trial Reset"
 

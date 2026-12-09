@@ -4,4 +4,4 @@ scriptDir = CreateObject("Scripting.FileSystemObject").GetParentFolderName(WScri
 WshShell.CurrentDirectory = scriptDir
 
 ' Run pythonw.exe without showing any window (0 = hidden, False = don't wait)
-WshShell.Run "pythonw.exe ""backgroundScript.py""", 0, False
+WshShell.Run "pythonw.exe ""host\backgroundScript.py""", 0, False
