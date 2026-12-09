@@ -12,6 +12,9 @@ designer-tools/
 ├── designer-tools.vbs    # Starts backgroundScript.py with no console window
 ├── designer-tools.lnk    # Shortcut to the .vbs (adjust its target path, see below)
 ├── icon.ico              # Tray icon
+├── jython/
+│   └── designer_tools.py     # Script version of the module (8.1+): paste into the Script Console, or use as a project library
+├── module/                   # Ignition module (8.3+): tag browser filter, copy value, go to UDT definition, go to tag; see module/README.md
 ├── presets/                  # Custom props panel layout presets (<name>.json), see Custom props
 ├── scripts/                  # JS injected into every Designer session (toolbar buttons etc.)
 │   ├── 00_toolbar.js         # Toolbar docked in the ruler bar or floating (Ctrl + \, right-click for options)
