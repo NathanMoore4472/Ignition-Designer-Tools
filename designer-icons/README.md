@@ -3,6 +3,9 @@
 Gives every Ignition Designer its own icon (title bar, Alt-Tab and taskbar), based on the window
 title `<Project> - <Gateway> - Ignition Designer`, and lets you style each one in an editor.
 
+Part of [Ignition Designer Tools](../README.md) (formerly the separate Win-Logo repository). It is a
+standalone tray app with its own icon; it needs nothing else from this repository.
+
 ## Using it
 
 Run `bin\DesignerIcons.exe` (or tick **Start with Windows**). It sits in the tray. Double-click the tray

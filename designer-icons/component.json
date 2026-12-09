@@ -1,0 +1,4 @@
+{
+  "name": "Designer icons",
+  "description": "Its own icon per Designer (title bar, Alt-Tab, taskbar), styled in an editor; runs as its own tray app (bin/DesignerIcons.exe)"
+}

@@ -8,6 +8,7 @@ that gets them into every open Designer automatically.
 | [perspective-tools](perspective-tools/README.md) | Perspective Designer: toolbar, center/auto-follow, zoom, custom props panel | Only by pasting a script into a debugger |
 | [tag-browser-tools](tag-browser-tools/README.md) | Tag Browser: filter by path, copy value, copy as readBlocking, go to UDT definition, go to tag | Yes: as a module (8.3+) or a Jython script (8.1+). The launcher adds it to every Designer as a Java agent |
 | [trial-reset](trial-reset/README.md) | Resets a gateway's 2-hour trial when it expires | Yes: `python trial_reset.py` |
+| [designer-icons](designer-icons/README.md) | Its own icon per Designer (title bar, Alt-Tab, taskbar), styled in an editor | Yes: it is its own tray app (`bin\DesignerIcons.exe`); the launcher doesn't start it yet |
 | [host](#the-launcher-host) | The launcher: finds Designers, injects scripts, attaches Java agents, runs services, sets debug ports | (it is the launcher) |
 
 Each component has its own README and can be downloaded on its own (see [Download](#download)).
@@ -26,6 +27,7 @@ ignition-designer-tools/
 │   └── services/
 │       ├── debug_ports.py    # gives each gateway's Designer its own debug port, so several can be open at once
 │       └── java_agents.py    # attaches components' Java agents to every open Designer
+├── designer-icons/       # component: C# tray app + icon agent (build with designer-icons\build.ps1)
 ├── perspective-tools/    # component: scripts/ injected into Perspective, presets/
 ├── tag-browser-tools/    # component: module/ (Ignition module + agent jar), jython/ (script version)
 └── trial-reset/          # component: trial_reset.py service
