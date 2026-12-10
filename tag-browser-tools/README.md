@@ -23,9 +23,22 @@ In the **Tag Browser right-click menu**:
 | Copy value > Qualified value | Copies `[value, quality, timestamp]` for each tag, like printing the readBlocking result |
 | Copy as system.tag.readBlocking(...) | Copies the selected tags' full paths as a ready-to-paste `system.tag.readBlocking([...])` call |
 | Go to UDT definition | On a UDT instance, opens its definition in the UDT Definitions tab. On a member of an instance, opens that member inside the definition. Greyed out for tags that aren't part of a UDT instance |
+| Copy UDT path > UDT type | Copies the UDT type of each selected instance, e.g. `Motors/Pump` (the `typeId`, as `system.tag.configure` takes it), one per line. A tag inside an instance copies its instance's type; tags outside UDTs are skipped |
+| Copy UDT path > Definition path | The same, as the definition's full path: `[default]_types_/Motors/Pump` |
+| Go to parent type | Only on a UDT definition (in the UDT Definitions tab): selects the type it inherits from, shown in the item, e.g. *Go to parent type [Motors/Base]*. If it isn't in the browse info, the parent is read while the menu is open; *No parent type* when there isn't one |
 | Go to tag... (`Ctrl+Shift+G`) | Asks for a tag path (prefilled from the clipboard if it holds one), then shows the Tag Browser and selects that tag |
 
 `Ctrl+Shift+G` works anywhere in the Designer.
+
+**Tag paths in the Property Editor** get a button at the right of the value, like the one Perspective shows for an embedded view's path, but with the Designer's tag icon. Clicking it shows the Tag Browser and selects the tag (clearing the filter if it would hide it).
+
+- It appears when a property's text value is a qualified tag path, `[provider]Folder/Tag` (a space straight after the `]`, as in `[INFO] text`, doesn't count). A plain `Folder/Tag` counts too when the property's name contains `tagPath`; the project's default tag provider is used then.
+- It follows the value: it hides when the value stops being a tag path, and appears when it becomes one.
+- Only the value itself is looked at: a property bound to a tag shows the tag's value, not its path, so it gets no button. Nor do tag paths inside expressions.
+- It doesn't check that the tag exists; if it doesn't, the Tag Browser opens with nothing selected.
+- It works in any of the Designer's JSON property editors (component props, view params, session props), since they're all built from the same rows. The module and agent versions have it (8.3+); the script version doesn't yet.
+
+**View paths in the Property Editor** get Perspective's **go to view** button wherever they are, not just on an Embedded View's `path`: a view parameter, a custom prop, a Flex Repeater's `path`, a popup's params. It's Perspective's own button, so it looks and works the same: it shows only when the value is the path of a view in this project (not an inherited one), and clicking it opens the view. Props that already have Perspective's button keep just that one.
 
 A **filter box** above the Tag Browser's tabs filters the Tag Browser itself, like the project browser's filter:
 
@@ -40,7 +53,9 @@ A **filter box** above the Tag Browser's tabs filters the Tag Browser itself, li
 - Auto-expand stops after 400 folders, and doesn't happen at all above 1000 shallowest matches (matches not inside another matching folder), because each unopened folder is a browse. The tree is still filtered, so you can open folders yourself.
 - Go to tag, and Go to UDT definition, clear the filter if it would hide the tag they're going to.
 
-How it works: the Tag Browser tree has no filter of its own, so while a filter is on, the tree is given a filtering view of its own model (`FilteredTreeModel`). The view returns the real tag nodes and translates the model's events. The value columns, which listen to the tree's model, are moved onto the view for that time. Clearing the filter puts the original model back.
+How the Property Editor buttons work: each property row is a `ValueEditor` (`client.jsonedit`), with a panel for helpers such as Perspective's "go to view" button. A Toolkit-wide container listener spots rows as they're built and adds the buttons to that panel (the view button is Perspective's `GoToViewPath`, created through the Perspective module's class loader); Perspective empties the panel whenever it sets a row's schema, so the button is added again afterwards. The panel and the row's `DocumentNode` are private and protected fields, read by reflection; on a Designer where they're missing, the button is simply not added.
+
+How the filter works: the Tag Browser tree has no filter of its own, so while a filter is on, the tree is given a filtering view of its own model (`FilteredTreeModel`). The view returns the real tag nodes and translates the model's events. The value columns, which listen to the tree's model, are moved onto the view for that time. Clearing the filter puts the original model back.
 
 The rest uses the Designer's own tag browser API (`DesignerContext.getTagBrowser()`): `addTagPopupMenuComponent` for the menu, `selectNodeAtPath` to select tags, and the Designer's tag manager to read values and browse paths. The filter box is added by wrapping the Tag Browser's tab panel, and everything is removed again when the module shuts down.
 
@@ -145,6 +160,7 @@ tag-browser-tools/
     │       ├── AgentEntry.java       # start-up when loaded as a Java agent instead of as a module
     │       ├── TagBrowserTools.java  # right-click items (copy value, UDT definition, readBlocking, go to tag)
     │       ├── TagSearchPanel.java   # filter box above the tag browser, path index and matching
+    │       ├── PropertyLinks.java    # Property Editor buttons: show a tag path in the Tag Browser, open a view path
     │       ├── TagTreeFilter.java    # filters one tag tree in place, expands toward matches
     │       ├── FilteredTreeModel.java # filtering view of a tree model (same nodes, translated events)
     │       └── ValueFormat.java      # tag value -> clipboard text

@@ -6,6 +6,8 @@
 #   Right-click menu  Copy value > Value / Qualified value   (reads the selected tags, copies the result)
 #                     Copy as system.tag.readBlocking(...)   (the selected paths as a script snippet)
 #                     Go to UDT definition                   (for UDT instances and their members)
+#                     Copy UDT path > UDT type / Definition path   (the UDT of the selected instances)
+#                     Go to parent type                      (on a UDT definition that inherits from one)
 #                     Go to tag...  Ctrl+Shift+G             (type or paste a path; selects it)
 #   Search box        above the Tag Browser: filters the tree by path, words AND-ed, * and ? wildcards
 #
@@ -180,6 +182,91 @@ def goto_udt_definition():
         _error("Go to UDT definition", "Couldn't go to %s\n%s" % (path, e))
 
 
+def copy_udt_paths(definition_path):
+    """Copies the UDT of each selected UDT instance (or tag inside one), one line each: its type id
+    ("Motors/Pump"), or with definition_path the definition's full path ("[default]_types_/Motors/Pump")."""
+    targets = [t for t in (_udt_target(n) for n in selected_nodes()) if t is not None]
+    if not targets:
+        _error("Copy UDT path", "The selected tags aren't UDT instances or members of one.")
+        return
+    unknown = [i for i, t in enumerate(targets) if not t[1]]
+    type_ids = [t[1] or None for t in targets]
+    if unknown:
+        values = system.tag.readBlocking([targets[i][0].toStringFull() + ".typeId" for i in unknown])
+        for i, qv in zip(unknown, values):
+            if qv.value:
+                type_ids[i] = unicode(qv.value)
+    lines, missing = [], []
+    for (instance_path, _, _), type_id in zip(targets, type_ids):
+        if not type_id:
+            missing.append(instance_path.toStringFull())
+        elif definition_path:
+            lines.append(u"[%s]%s/%s" % (instance_path.getSource(), TYPES, type_id))
+        else:
+            lines.append(unicode(type_id))
+    if lines:
+        _set_clipboard(u"\n".join(lines))
+    if missing:
+        _error("Copy UDT path", "Couldn't find the UDT type of:\n" + "\n".join(missing))
+
+
+def _parent_type_path(definition_path, parent_type_id):
+    """"[provider]_types_/Folder/Parent" for a definition in that provider."""
+    return u"[%s]%s/%s" % (definition_path.getSource(), TYPES, parent_type_id)
+
+
+def _update_parent_type_item(item, nodes, state):
+    """Shows "Go to parent type" only for a single selected UDT definition. Its parent is its typeId: from the
+    browse info, or read in the background while the menu is open."""
+    from com.inductiveautomation.ignition.common.tags.config.types import TagObjectType
+    state["parentRequest"] = request = state.get("parentRequest", 0) + 1
+    state["parentPath"] = None
+    node = nodes[0] if len(nodes) == 1 else None
+    info = node.getInfo() if node is not None and hasattr(node, "getInfo") else None
+    if info is None or info.getObjectType() != TagObjectType.UdtType or node.getTagPath() is None:
+        item.setVisible(False)
+        return
+    definition = node.getTagPath()
+    item.setVisible(True)
+
+    def show(parent_type_id):
+        if not parent_type_id:
+            state["parentPath"] = None
+            item.setText("No parent type")
+            item.setEnabled(False)
+        else:
+            state["parentPath"] = _parent_type_path(definition, parent_type_id)
+            item.setText(u"Go to parent type  [%s]" % parent_type_id)
+            item.setEnabled(True)
+
+    if info.getSubTypeId():
+        show(info.getSubTypeId())
+        return
+    item.setText("Go to parent type (checking...)")
+    item.setEnabled(False)
+
+    def work():
+        try:
+            value = system.tag.readBlocking([definition.toStringFull() + ".typeId"])[0].value
+        except (Exception, Throwable):
+            value = None
+        def done():
+            if state.get("parentRequest") == request:
+                show(unicode(value) if value else None)
+        SwingUtilities.invokeLater(done)
+
+    system.util.invokeAsynchronous(work)
+
+
+def _goto_parent_type(state):
+    path = state.get("parentPath")
+    if path:
+        try:
+            goto_tag(path)
+        except (Exception, Throwable), e:
+            _error("Go to parent type", "Couldn't go to %s\n%s" % (path, e))
+
+
 def prompt_goto_tag():
     guess = _clipboard_text() or ""
     if not guess.strip().startswith("["):
@@ -226,10 +313,15 @@ def _install_menu(browser, state):
     copy_menu.add(_item("Value", lambda: copy_values(False)))
     copy_menu.add(_item("Qualified value  [value, quality, timestamp]", lambda: copy_values(True)))
     udt_item = _item("Go to UDT definition", goto_udt_definition)
+    udt_copy_menu = JMenu("Copy UDT path")
+    udt_copy_menu.add(_item("UDT type  [Folder/Type]", lambda: copy_udt_paths(False)))
+    udt_copy_menu.add(_item("Definition path  [[provider]_types_/Folder/Type]", lambda: copy_udt_paths(True)))
+    parent_item = _item("Go to parent type", lambda: _goto_parent_type(state))
+    parent_item.setVisible(False)
     goto_item = _item("Go to tag...", prompt_goto_tag)
     goto_item.setAccelerator(_goto_keystroke())
-    items = [copy_menu, _item("Copy as system.tag.readBlocking(...)", copy_read_blocking), udt_item, goto_item,
-             JPopupMenu.Separator()]
+    items = [copy_menu, _item("Copy as system.tag.readBlocking(...)", copy_read_blocking), udt_item,
+             udt_copy_menu, parent_item, goto_item, JPopupMenu.Separator()]
     for i, comp in enumerate(items):
         browser.addTagPopupMenuComponent(comp, i)
     state["items"] = items
@@ -238,6 +330,8 @@ def _install_menu(browser, state):
         nodes = selected_nodes()
         copy_menu.setEnabled(len(nodes) > 0)
         udt_item.setEnabled(len(nodes) == 1 and _udt_target(nodes[0]) is not None)
+        udt_copy_menu.setEnabled(any(_udt_target(n) is not None for n in nodes))
+        _update_parent_type_item(parent_item, nodes, state)
 
     popup = items[0].getParent()
     if isinstance(popup, JPopupMenu):
