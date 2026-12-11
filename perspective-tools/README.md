@@ -8,7 +8,7 @@ Without the launcher you can paste a script into the Designer's browser through 
 perspective-tools/
 ├── component.json        # tells the launcher to inject scripts/ and serve presets/
 ├── scripts/              # injected into every Designer page
-│   ├── 00_toolbar.js         # toolbar docked in the ruler bar or floating (Ctrl + \, right-click for options)
+│   ├── 00_toolbar.js         # toolbar, floating or docked in the ruler bar (Ctrl + \, right-click for options)
 │   ├── 01_zoom-controls.js   # zoom in / out / reset (Alt+= / Alt+- / Alt+0)
 │   ├── 02_designer-find.js   # auto-follow & center (F / Shift+F)
 │   └── 03_custom-props.js    # view/edit the current view's custom props (live)
@@ -33,9 +33,9 @@ Upon quitting, a clean up is performed and the toolbar is removed from any Desig
 
 The toolbar has three modes. Right-click it to switch; the choice applies to all Designer tabs and is remembered.
 
-- **Dock in ruler bar (default):** a compact strip at the left end of the view editor's top ruler. It sizes itself to the ruler and re-attaches if the Designer redraws the editor.
+- **Dock in ruler bar:** a compact strip at the left end of the view editor's top ruler. It sizes itself to the ruler and re-attaches if the Designer redraws the editor.
 - **Dock above ruler:** its own strip across the top of the editor; the rulers and canvas are moved down to make room. Hiding the toolbar gives the space back.
-- **Floating:** a free-floating bar you can drag anywhere over the Designer.
+- **Floating (default):** a free-floating bar you can drag anywhere over the Designer. Used until you pick another mode.
 
 The toolbar (and its menu and strip) comes in a dark (default) or light theme; toggle **Light theme** in the right-click menu. Like the mode, it applies to all tabs and is remembered.
 

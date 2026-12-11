@@ -6,7 +6,7 @@ that gets them into every open Designer automatically.
 | Component | What it does | Works without the launcher? |
 |---|---|---|
 | [perspective-tools](perspective-tools/README.md) | Perspective Designer: toolbar, center/auto-follow, zoom, custom props panel | Only by pasting a script into a debugger |
-| [tag-browser-tools](tag-browser-tools/README.md) | Tag Browser: filter by path, copy value, copy as readBlocking, go to UDT definition, go to tag | Yes: as a module (8.3+) or a Jython script (8.1+). The launcher adds it to every Designer as a Java agent |
+| [tag-browser-tools](tag-browser-tools/README.md) | Designer (Swing) tools. Tag Browser: filter by path, copy value, copy as readBlocking, go to UDT definition, copy UDT path, go to parent type, go to tag. Property Editor: buttons to show a tag path in the Tag Browser or open a view path (module and agent) | Yes: as a module (8.3+) or a Jython script (8.1+). The launcher adds it to every Designer as a Java agent |
 | [trial-reset](trial-reset/README.md) | Resets a gateway's 2-hour trial when it expires | Yes: `python trial_reset.py` |
 | [designer-icons](designer-icons/README.md) | Its own icon per Designer (title bar, Alt-Tab, taskbar), styled in an editor | Yes: run `bin\DesignerIcons.exe` for its own tray icon. Under the launcher it has no icon of its own; its menu is in the launcher's |
 | [host](#the-launcher-host) | The launcher: finds Designers, injects scripts, attaches Java agents, runs services, sets debug ports | (it is the launcher) |
