@@ -31,17 +31,24 @@ import com.inductiveautomation.ignition.client.jsonedit.ValueEditor;
 import com.inductiveautomation.ignition.designer.model.DesignerContext;
 
 /**
- * Adds link buttons to property rows in the Property Editor (and any other JSON editor in the Designer), where
+ * Adds link buttons to Perspective Property Editor rows in the {@code custom} and {@code params} sections, where
  * Perspective puts its "go to view" button:
  *
  * <ul>
  *   <li>"Show in Tag Browser", with the Designer's tag icon, when the value is a tag path: a qualified
  *       {@code [provider]path}, or a plain path under a key mentioning "tagPath" (the project's default provider
  *       is used then).</li>
- *   <li>Perspective's own "go to view" button on every row, not only on the props whose schema says they hold a
- *       view path (an Embedded View's {@code path}). It shows itself only when the value names a view in the
- *       project, so a view path in a view parameter, a custom prop or a popup's params gets one too.</li>
+ *   <li>Perspective's own "go to view" button. It shows itself only when the value names a view in the
+ *       project, so a view path in a custom prop or a view parameter gets one, as an Embedded View's
+ *       {@code path} already does.</li>
  * </ul>
+ *
+ * <p>Only {@code custom} and {@code params} rows are touched ({@link #LINKED_SCOPES}), plus the rows under
+ * {@code props.params} (Embedded View) and {@code props.instances} (Flex Repeater) ({@link #LINKED_PROPS}): a component's
+ * {@code props} can run to hundreds of rows, all rebuilt on every selection change, and adding buttons to each
+ * of them slowed the Designer down noticeably. A row's section comes from its document model's
+ * {@code getScope()}, which Perspective's {@code ComponentPropsDocumentModel} has; rows of other JSON editors
+ * are left alone.
  *
  * <p>Each button hides itself while the value doesn't qualify. Rows are found as they are created, by watching
  * for components added to a {@link ValueEditor}. Perspective clears a row's helper panel whenever the row's
@@ -165,9 +172,12 @@ final class PropertyLinks {
 
     /** Gives the row our buttons, if it doesn't have them (once its helper panel exists). */
     private void ensure(ValueEditor editor) {
-        JPanel panel = helperPanel(editor);
         DocumentNode node = node(editor);
-        if (panel == null || node == null) {
+        if (node == null || !isLinkedScope(node)) {
+            return;
+        }
+        JPanel panel = helperPanel(editor);
+        if (panel == null) {
             return;
         }
         boolean changed = false;
@@ -195,6 +205,74 @@ final class PropertyLinks {
     private java.lang.reflect.Constructor<?> goToViewConstructor;
     private Object workspace;
     private boolean viewButtonUnavailable;
+
+    // ---- which rows ----------------------------------------------------------------------
+
+    /** The Property Editor sections that get buttons (PropertyType names). */
+    static final Set<String> LINKED_SCOPES = Set.of("custom", "params");
+    /**
+     * Keys under {@code props} whose rows get buttons too: an Embedded View's {@code params}, and a Flex
+     * Repeater's {@code instances} (each instance's params).
+     */
+    static final Set<String> LINKED_PROPS = Set.of("params", "instances");
+
+    /** The key of the row's ancestor directly under the section's root ("params" for props.params.x.y). */
+    static String topKey(DocumentNode node) {
+        DocumentNode n = node;
+        while (n != null) {
+            DocumentNode parent = n.getParent();
+            if (parent == null) {
+                return null; // the root itself
+            }
+            if (parent.getParent() == null) {
+                return n.getKeyAsString();
+            }
+            n = parent;
+        }
+        return null;
+    }
+    /** getScope() per document model class; a class without one maps to null. */
+    private static final java.util.Map<Class<?>, java.lang.reflect.Method> SCOPE_METHODS =
+        new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.lang.reflect.Method NO_SCOPE;
+
+    static {
+        try {
+            NO_SCOPE = Object.class.getMethod("toString");
+        } catch (NoSuchMethodException e) {
+            throw new ExceptionInInitializerError(e);
+        }
+    }
+
+    /** Whether the row belongs to the custom or params section of the Perspective Property Editor. */
+    static boolean isLinkedScope(DocumentNode node) {
+        Object model = node.getModel();
+        if (model == null) {
+            return false;
+        }
+        java.lang.reflect.Method m = SCOPE_METHODS.computeIfAbsent(model.getClass(), c -> {
+            try {
+                java.lang.reflect.Method found = c.getMethod("getScope");
+                return found.getParameterCount() == 0 ? found : NO_SCOPE;
+            } catch (NoSuchMethodException | RuntimeException e) {
+                return NO_SCOPE;
+            }
+        });
+        if (m == NO_SCOPE) {
+            return false;
+        }
+        try {
+            Object scope = m.invoke(model);
+            if (!(scope instanceof Enum)) {
+                return false;
+            }
+            String name = ((Enum<?>) scope).name();
+            return LINKED_SCOPES.contains(name)
+                || ("props".equals(name) && LINKED_PROPS.contains(topKey(node)));
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return false;
+        }
+    }
 
     /**
      * Perspective's own GoToViewPath button for this row: it shows itself only when the value is the path of a
