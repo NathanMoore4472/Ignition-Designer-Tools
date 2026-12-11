@@ -6,7 +6,7 @@ plugins {
 val sdkVersion by extra("8.3.11")
 
 allprojects {
-    version = "0.3.3"
+    version = "0.4.0"
 }
 
 ignitionModule {
